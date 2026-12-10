@@ -19,6 +19,10 @@ async function ensureSchema() {
       `alter table staff_users add column if not exists login_id text unique`,
       `alter table staff_users add column if not exists display_name text`,
       `alter table staff_users add column if not exists password_hash text`,
+        `alter table staff_users add column if not exists failed_attempts integer not null default 0`,
+        `alter table staff_users add column if not exists locked_until timestamptz`,
+        `create table if not exists admin_credentials (id integer primary key default 1, login_id text unique not null, password_hash text not null, failed_attempts integer not null default 0, locked_until timestamptz)`,
+        `insert into admin_credentials (id,login_id,password_hash) values (1,${process.env.ADMIN_LOGIN_ID || 'admin'},${passwordHash(process.env.ADMIN_PASSWORD || randomBytes(32).toString('hex'))}) on conflict (id) do nothing`,
       `alter table orders add column if not exists quantity integer not null default 1`,
       `insert into events (slug,name,date,venue,description) values ('new-year-inferno','NEW YEAR INFERNO – New Year’s Eve 2026','2026-12-31T19:00:00+05:30','The Mirror Room, Bengaluru','Shine. Dance. Enjoy.') on conflict (slug) do nothing`,
       `insert into ticket_types (event_id,name,price_paise,inventory,benefits) select id,'General Access',139900,500,'Dance floor access · welcome drink' from events where slug='new-year-inferno' and not exists (select 1 from ticket_types where name='General Access')`,
@@ -48,17 +52,22 @@ const body = async (request: Request) => await request.json().catch(() => ({}))
 const ticketNumber = () => `INF-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
 const sign = (value: string) =>
   createHmac('sha256', process.env.ADMIN_TOKEN_SECRET || 'inferno-test-secret').update(value).digest('hex')
-const makeToken = (role: string) => {
-    const payload = `${role}.${Date.now() + 6 * 60 * 60 * 1000}`
+const makeToken = (role: string, subject = '') => {
+    const payload = `${role}.${subject}.${Date.now() + 6 * 60 * 60 * 1000}`
   return `${payload}.${sign(payload)}`
 }
-const authorized = (request: Request, roles: string[]) => {
+const authorized = async (request: Request, roles: string[]) => {
   const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || ''
-  const [role, expiry, signature] = token.split('.')
-  const payload = `${role}.${expiry}`
+  const [role, subject, expiry, signature] = token.split('.')
+  const payload = `${role}.${subject}.${expiry}`
   if (!role || !expiry || !signature || !roles.includes(role) || Number(expiry) < Date.now()) return false
   const expected = sign(payload)
-  return signature.length === expected.length && timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+  if (signature.length !== expected.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return false
+  if (role === 'staff') {
+    const rows = await sql`select active from staff_users where login_id=${subject} and role='staff' limit 1`
+    return Boolean(rows[0]?.active)
+  }
+  return true
 }
 const passwordHash = (password: string, salt = randomBytes(16).toString('hex')) =>
   `${salt}:${scryptSync(password, salt, 64).toString('hex')}`
@@ -513,10 +522,17 @@ export default async function api(request: Request): Promise<Response> {
 
   if (url.pathname === '/admin/login' && request.method === 'POST') {
     const input = await body(request)
-    if (input.loginId !== process.env.ADMIN_LOGIN_ID || input.password !== process.env.ADMIN_PASSWORD) {
-      return json({ error: 'Invalid admin credentials' }, 401)
+    const rows = await sql`select * from admin_credentials where id=1 limit 1`
+    const account = rows[0]
+    if (!account) return json({ error: 'Admin account is not configured' }, 503)
+    if (account.locked_until && new Date(account.locked_until).getTime() > Date.now()) return json({ error: 'Account locked. Try again in 15 minutes.' }, 423)
+    if (input.loginId !== account.login_id || !passwordMatches(input.password || '', account.password_hash)) {
+      const attempts = Number(account.failed_attempts || 0) + 1
+      await sql`update admin_credentials set failed_attempts=${attempts >= 8 ? 0 : attempts}, locked_until=${attempts >= 8 ? new Date(Date.now() + 15 * 60 * 1000) : null} where id=1`
+      return json({ error: attempts >= 8 ? 'Account locked. Try again in 15 minutes.' : 'Invalid admin credentials', attemptsRemaining: Math.max(0, 8 - attempts) }, attempts >= 8 ? 423 : 401)
     }
-    return json({ token: makeToken('admin'), role: 'admin' })
+    await sql`update admin_credentials set failed_attempts=0, locked_until=null where id=1`
+    return json({ token: makeToken('admin', account.login_id), role: 'admin' })
   }
 
   if (url.pathname === '/staff/login' && request.method === 'POST') {
@@ -525,14 +541,20 @@ export default async function api(request: Request): Promise<Response> {
       select * from staff_users
       where login_id=${input.loginId} and role='staff' and active=true
       limit 1`
-    if (!rows[0] || !rows[0].password_hash || !passwordMatches(input.password, rows[0].password_hash)) {
-      return json({ error: 'Invalid staff credentials' }, 401)
+    const account = rows[0]
+    if (!account) return json({ error: 'Invalid staff credentials' }, 401)
+    if (account.locked_until && new Date(account.locked_until).getTime() > Date.now()) return json({ error: 'Account locked. Try again in 15 minutes.' }, 423)
+    if (!account.password_hash || !passwordMatches(input.password || '', account.password_hash)) {
+      const attempts = Number(account.failed_attempts || 0) + 1
+      await sql`update staff_users set failed_attempts=${attempts >= 8 ? 0 : attempts}, locked_until=${attempts >= 8 ? new Date(Date.now() + 15 * 60 * 1000) : null} where id=${account.id}`
+      return json({ error: attempts >= 8 ? 'Account locked. Try again in 15 minutes.' : 'Invalid staff credentials', attemptsRemaining: Math.max(0, 8 - attempts) }, attempts >= 8 ? 423 : 401)
     }
-    return json({ token: makeToken('staff'), role: 'staff', name: rows[0].display_name || rows[0].login_id })
+    await sql`update staff_users set failed_attempts=0, locked_until=null where id=${account.id}`
+    return json({ token: makeToken('staff', account.login_id), role: 'staff', name: account.display_name || account.login_id })
   }
 
   if (url.pathname === '/admin/overview' && request.method === 'GET') {
-    if (!authorized(request, ['admin'])) return json({ error: 'Unauthorized' }, 401)
+    if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
     const [summaryRow] = await sql`
       select
         count(*)::int as total_orders,
@@ -583,14 +605,14 @@ export default async function api(request: Request): Promise<Response> {
   }
 
   if (url.pathname === '/admin/staff' && request.method === 'GET') {
-    if (!authorized(request, ['admin'])) return json({ error: 'Unauthorized' }, 401)
+    if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
     return json(
       await sql`select id,login_id,display_name,email,role,active,created_at from staff_users where role='staff' order by created_at desc`,
     )
   }
 
   if (url.pathname === '/admin/staff' && request.method === 'POST') {
-    if (!authorized(request, ['admin'])) return json({ error: 'Unauthorized' }, 401)
+    if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
     const input = await body(request)
     if (!input.loginId || !input.password) return json({ error: 'loginId and password are required' }, 400)
     const rows = await sql`
@@ -601,7 +623,7 @@ export default async function api(request: Request): Promise<Response> {
   }
 
   if (url.pathname === '/admin/staff/toggle' && request.method === 'POST') {
-    if (!authorized(request, ['admin'])) return json({ error: 'Unauthorized' }, 401)
+    if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
     const input = await body(request)
     if (!input.id) return json({ error: 'Staff id is required' }, 400)
     const rows = await sql`
@@ -611,6 +633,14 @@ export default async function api(request: Request): Promise<Response> {
       returning id,login_id,display_name,email,role,active`
     if (!rows[0]) return json({ error: 'Staff account not found' }, 404)
     return json(rows[0])
+  }
+
+  if (url.pathname === '/admin/password/reset' && request.method === 'POST') {
+    if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
+    const input = await body(request)
+    if (!input.password || String(input.password).length < 10) return json({ error: 'Password must be at least 10 characters' }, 400)
+    await sql`update admin_credentials set password_hash=${passwordHash(String(input.password))}, failed_attempts=0, locked_until=null where id=1`
+    return json({ ok: true })
   }
 
   if (url.pathname === '/events' && request.method === 'GET') {
@@ -783,7 +813,7 @@ export default async function api(request: Request): Promise<Response> {
   }
 
   if (url.pathname === '/tickets' && request.method === 'GET') {
-    if (!authorized(request, ['admin', 'staff'])) return json({ error: 'Unauthorized' }, 401)
+    if (!(await authorized(request, ['admin', 'staff']))) return json({ error: 'Unauthorized' }, 401)
     return json(
       await sql`
         select t.ticket_number,t.qr_token,t.checked_in,t.checked_in_at,o.customer_name,o.email,o.mobile,o.city,o.amount_paise,tt.name as ticket_type
@@ -796,7 +826,7 @@ export default async function api(request: Request): Promise<Response> {
   }
 
   if (url.pathname === '/tickets/validate' && request.method === 'POST') {
-    if (!authorized(request, ['admin', 'staff'])) return json({ error: 'Unauthorized' }, 401)
+    if (!(await authorized(request, ['admin', 'staff']))) return json({ error: 'Unauthorized' }, 401)
     const input = await body(request)
     const parsed = parseScannedCode(input.code || input.qrToken || input.ticketNumber || '')
     if (!parsed.ticketNumber && !parsed.qrToken) {
@@ -826,6 +856,15 @@ export default async function api(request: Request): Promise<Response> {
       checked_in: true,
       checked_in_at: updated?.checked_in_at || new Date().toISOString(),
     })
+  }
+
+  if (url.pathname === '/admin/tickets/reverse' && request.method === 'POST') {
+    if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
+    const input = await body(request)
+    if (!input.ticketNumber) return json({ error: 'Ticket number is required' }, 400)
+    const rows = await sql`update tickets set checked_in=false, checked_in_at=null where ticket_number=${input.ticketNumber} returning ticket_number,checked_in,checked_in_at`
+    if (!rows[0]) return json({ error: 'Ticket not found' }, 404)
+    return json({ ok: true, ...rows[0] })
   }
 
   if (url.pathname === '/contact' && request.method === 'POST') {
