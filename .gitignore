@@ -31,3 +31,6 @@ dist-ssr
 .env*
 !.env.example
 studio/.sanity/
+original-reference/
+public/original-assets/
+public/assets-placeholder
