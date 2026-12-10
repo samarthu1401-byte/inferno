@@ -22,13 +22,16 @@ async function ensureSchema() {
         `alter table staff_users add column if not exists failed_attempts integer not null default 0`,
         `alter table staff_users add column if not exists locked_until timestamptz`,
         `create table if not exists admin_credentials (id integer primary key default 1, login_id text unique not null, password_hash text not null, failed_attempts integer not null default 0, locked_until timestamptz)`,
-        `insert into admin_credentials (id,login_id,password_hash) values (1,${process.env.ADMIN_LOGIN_ID || 'admin'},${passwordHash(process.env.ADMIN_PASSWORD || randomBytes(32).toString('hex'))}) on conflict (id) do nothing`,
       `alter table orders add column if not exists quantity integer not null default 1`,
       `insert into events (slug,name,date,venue,description) values ('new-year-inferno','NEW YEAR INFERNO – New Year’s Eve 2026','2026-12-31T19:00:00+05:30','The Mirror Room, Bengaluru','Shine. Dance. Enjoy.') on conflict (slug) do nothing`,
       `insert into ticket_types (event_id,name,price_paise,inventory,benefits) select id,'General Access',139900,500,'Dance floor access · welcome drink' from events where slug='new-year-inferno' and not exists (select 1 from ticket_types where name='General Access')`,
       `insert into ticket_types (event_id,name,price_paise,inventory,benefits) select id,'VIP Experience',189900,150,'Priority entry · premium bar access' from events where slug='new-year-inferno' and not exists (select 1 from ticket_types where name='VIP Experience')`,
     ]
     for (const statement of statements) await sql.query(statement)
+    await sql.query(
+      'insert into admin_credentials (id,login_id,password_hash) values ($1,$2,$3) on conflict (id) do nothing',
+      [1, process.env.ADMIN_LOGIN_ID || 'admin', passwordHash(process.env.ADMIN_PASSWORD || randomBytes(32).toString('hex'))],
+    )
   })().catch(error => {
     schemaReady = undefined
     throw error
