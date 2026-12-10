@@ -8,7 +8,17 @@ export default defineConfig({
   auth: true,
   aiGateway: true,
   functions: {
-    hello: { name: "Hello World", source: "./hello.ts" },
+    api: {
+      name: "Inferno API",
+      source: "./hello.ts",
+      env: {
+        RESEND_API_KEY: { value: process.env.RESEND_API_KEY, required: true },
+        RESEND_FROM: { value: process.env.RESEND_FROM, required: true },
+        RAZORPAY_KEY_ID: { value: process.env.RAZORPAY_KEY_ID, required: true },
+        RAZORPAY_KEY_SECRET: { value: process.env.RAZORPAY_KEY_SECRET, required: true },
+        RAZORPAY_WEBHOOK_SECRET: { value: process.env.RAZORPAY_WEBHOOK_SECRET, required: true },
+      },
+    },
   },
   buckets: {
     // "private" is the default; use "public_read" for anonymous reads
