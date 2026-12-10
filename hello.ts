@@ -1,7 +1,7 @@
 import { neon } from '@neondatabase/serverless'
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
 import QRCode from 'qrcode'
-import { createHmac, randomUUID } from 'node:crypto'
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 
 const sql = neon(process.env.DATABASE_URL!)
 let schemaReady: Promise<void> | undefined
@@ -26,6 +26,15 @@ async function ensureSchema() {
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-razorpay-signature' } })
 const body = async (request: Request) => await request.json().catch(() => ({}))
 const ticketNumber = () => `INF-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+const sign = (value: string) => createHmac('sha256', process.env.ADMIN_TOKEN_SECRET || 'inferno-test-secret').update(value).digest('hex')
+const makeToken = (role: string) => { const payload = `${role}.${Date.now() + 12 * 60 * 60 * 1000}`; return `${payload}.${sign(payload)}` }
+const authorized = (request: Request, roles: string[]) => {
+  const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || ''
+  const [role, expiry, signature] = token.split('.'); const payload = `${role}.${expiry}`
+  if (!role || !expiry || !signature || !roles.includes(role) || Number(expiry) < Date.now()) return false
+  const expected = sign(payload)
+  return signature.length === expected.length && timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+}
 
 async function createPdf(ticket: { number: string; name: string; email: string; type: string; amount: number }) {
   const pdf = await PDFDocument.create(); const page = pdf.addPage([595, 842])
@@ -56,6 +65,11 @@ export default async function api(request: Request): Promise<Response> {
   if (url.pathname !== '/health') await ensureSchema()
   if (request.method === 'OPTIONS') return new Response(null, { headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type,x-razorpay-signature' } })
   if (url.pathname === '/health') return json({ ok: true, service: 'inferno-api' })
+  if (url.pathname === '/admin/login' && request.method === 'POST') {
+    const input = await body(request)
+    if (input.loginId !== process.env.ADMIN_LOGIN_ID || input.password !== process.env.ADMIN_PASSWORD) return json({ error: 'Invalid admin credentials' }, 401)
+    return json({ token: makeToken('admin'), role: 'admin' })
+  }
   if (url.pathname === '/events' && request.method === 'GET') return json(await sql`select e.*, coalesce(json_agg(t order by t.price_paise) filter (where t.id is not null),'[]') as ticket_types from events e left join ticket_types t on t.event_id=e.id where e.published=true group by e.id order by e.date`)
   if (url.pathname === '/orders' && request.method === 'POST') {
     const input = await body(request); const type = await sql`select * from ticket_types where (id::text=${input.ticketTypeId} or lower(name)=lower(coalesce(${input.ticketTypeName || null}, case when ${input.ticketTypeId}='general' then 'General Access' when ${input.ticketTypeId}='vip' then 'VIP Experience' else '' end))) and active=true limit 1`; if (!type[0]) return json({ error: 'Ticket type unavailable' }, 400)
@@ -71,6 +85,6 @@ export default async function api(request: Request): Promise<Response> {
     const order = orders[0]; const types = await sql`select name from ticket_types where id=${order.ticket_type_id}`; const number = ticketNumber(); const created = await sql`insert into tickets (order_id,ticket_number,qr_token) values (${order.id},${number},${randomUUID()}) returning *`; const pdf = await createPdf({ number, name: order.customer_name, email: order.email, type: types[0].name, amount: order.amount_paise }); const mail = await sendEmail({ number, name: order.customer_name, email: order.email, type: types[0].name, amount: order.amount_paise }, pdf); await sql`update tickets set email_status=${mail.ok ? 'sent' : 'failed'} where id=${created[0].id}`
     return json({ ok: true, ticketNumber: number })
   }
-  if (url.pathname === '/tickets/validate' && request.method === 'POST') { const input = await body(request); const rows = await sql`select t.*,o.customer_name,o.email,o.mobile,tt.name as ticket_type from tickets t join orders o on o.id=t.order_id join ticket_types tt on tt.id=o.ticket_type_id where t.ticket_number=${input.ticketNumber} or t.qr_token=${input.qrToken} limit 1`; return rows[0] ? json(rows[0]) : json({ error: 'Ticket not found' }, 404) }
+  if (url.pathname === '/tickets/validate' && request.method === 'POST') { if (!authorized(request, ['admin', 'staff'])) return json({ error: 'Unauthorized' }, 401); const input = await body(request); const rows = await sql`select t.*,o.customer_name,o.email,o.mobile,tt.name as ticket_type from tickets t join orders o on o.id=t.order_id join ticket_types tt on tt.id=o.ticket_type_id where t.ticket_number=${input.ticketNumber} or t.qr_token=${input.qrToken} limit 1`; return rows[0] ? json(rows[0]) : json({ error: 'Ticket not found' }, 404) }
   return json({ error: 'Not found' }, 404)
 }
