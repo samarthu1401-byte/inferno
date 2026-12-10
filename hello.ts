@@ -4,6 +4,25 @@ import QRCode from 'qrcode'
 import { createHmac, randomUUID } from 'node:crypto'
 
 const sql = neon(process.env.DATABASE_URL!)
+let schemaReady: Promise<void> | undefined
+async function ensureSchema() {
+  if (schemaReady) return schemaReady
+  schemaReady = (async () => {
+    const statements = [
+      `create extension if not exists pgcrypto`,
+      `create table if not exists events (id uuid primary key default gen_random_uuid(), slug text unique not null, name text not null, date timestamptz not null, venue text not null, description text, published boolean not null default true, created_at timestamptz not null default now())`,
+      `create table if not exists ticket_types (id uuid primary key default gen_random_uuid(), event_id uuid not null references events(id) on delete cascade, name text not null, price_paise integer not null, inventory integer not null, sold integer not null default 0, benefits text, active boolean not null default true)`,
+      `create table if not exists orders (id uuid primary key default gen_random_uuid(), razorpay_order_id text unique, razorpay_payment_id text unique, status text not null default 'created', customer_name text not null, email text not null, mobile text not null, gender text, date_of_birth date, city text, amount_paise integer not null, ticket_type_id uuid references ticket_types(id), created_at timestamptz not null default now(), paid_at timestamptz)`,
+      `create table if not exists tickets (id uuid primary key default gen_random_uuid(), order_id uuid not null references orders(id) on delete cascade, ticket_number text unique not null, qr_token text unique not null, checked_in boolean not null default false, checked_in_at timestamptz, pdf_key text, email_status text not null default 'pending', created_at timestamptz not null default now())`,
+      `create table if not exists staff_users (id uuid primary key default gen_random_uuid(), email text unique not null, role text not null check (role in ('admin','staff')), active boolean not null default true, created_at timestamptz not null default now())`,
+      `insert into events (slug,name,date,venue,description) values ('new-year-inferno','NEW YEAR INFERNO – New Year’s Eve 2026','2026-12-31T19:00:00+05:30','The Mirror Room, Bengaluru','Shine. Dance. Enjoy.') on conflict (slug) do nothing`,
+      `insert into ticket_types (event_id,name,price_paise,inventory,benefits) select id,'General Access',139900,500,'Dance floor access · welcome drink' from events where slug='new-year-inferno' and not exists (select 1 from ticket_types where name='General Access')`,
+      `insert into ticket_types (event_id,name,price_paise,inventory,benefits) select id,'VIP Experience',189900,150,'Priority entry · premium bar access' from events where slug='new-year-inferno' and not exists (select 1 from ticket_types where name='VIP Experience')`,
+    ]
+    for (const statement of statements) await sql.query(statement)
+  })().catch(error => { schemaReady = undefined; throw error })
+  return schemaReady
+}
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-razorpay-signature' } })
 const body = async (request: Request) => await request.json().catch(() => ({}))
 const ticketNumber = () => `INF-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
@@ -34,6 +53,7 @@ async function sendEmail(ticket: { number: string; name: string; email: string; 
 
 export default async function api(request: Request): Promise<Response> {
   const url = new URL(request.url)
+  if (url.pathname !== '/health') await ensureSchema()
   if (request.method === 'OPTIONS') return new Response(null, { headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type,x-razorpay-signature' } })
   if (url.pathname === '/health') return json({ ok: true, service: 'inferno-api' })
   if (url.pathname === '/events' && request.method === 'GET') return json(await sql`select e.*, coalesce(json_agg(t order by t.price_paise) filter (where t.id is not null),'[]') as ticket_types from events e left join ticket_types t on t.event_id=e.id where e.published=true group by e.id order by e.date`)
