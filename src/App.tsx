@@ -13,6 +13,7 @@ type Customer = { name: string; email: string; mobile: string; gender: string; d
 function Checkout({ type, close }: { type: number; close: () => void }) {
   const [customer, setCustomer] = useState<Customer>({ name: '', email: '', mobile: '', gender: '', dateOfBirth: '', city: '' })
   const [message, setMessage] = useState('')
+  const [downloadUrl, setDownloadUrl] = useState('')
   const update = (key: keyof Customer) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setCustomer({ ...customer, [key]: event.target.value })
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setMessage('Creating secure checkout…')
@@ -21,10 +22,11 @@ function Checkout({ type, close }: { type: number; close: () => void }) {
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Could not create order')
       if (!window.Razorpay) throw new Error('Razorpay checkout script is unavailable')
-      new window.Razorpay({ key: data.keyId, amount: data.amount, currency: data.currency, order_id: data.orderId, name: 'NEW YEAR INFERNO', description: tickets[type].name, prefill: { name: customer.name, email: customer.email, contact: customer.mobile }, handler: () => setMessage('Payment received. Your PDF ticket will arrive by email after confirmation.') }).open()
+      const options = { key: data.keyId, amount: data.amount, currency: data.currency, order_id: data.orderId, name: 'NEW YEAR INFERNO', description: tickets[type].name, prefill: { name: customer.name, email: customer.email, contact: customer.mobile }, handler: async () => { setMessage('Payment received. Preparing your PDF ticket…'); for (let attempt = 0; attempt < 15; attempt++) { await new Promise(resolve => setTimeout(resolve, 2000)); const status = await fetch(API + '/orders/status?orderId=' + encodeURIComponent(data.orderId)).then(response => response.json()); if (status.downloadUrl) { setDownloadUrl(API + status.downloadUrl); setMessage('Your ticket is ready.'); break } } } }
+      new window.Razorpay(options).open()
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Checkout unavailable') }
   }
-  return <div className="modal-backdrop"><form className="checkout" onSubmit={submit}><button type="button" className="close" onClick={close}>×</button><p className="eyebrow">YOUR DETAILS · {tickets[type].name.toUpperCase()}</p><h3>Almost<br /><em>there.</em></h3>{(['name', 'email', 'mobile', 'city'] as const).map(key => <input key={key} required placeholder={key[0].toUpperCase() + key.slice(1)} type={key === 'email' ? 'email' : 'text'} value={customer[key]} onChange={update(key)} />)}<div className="form-row"><select required value={customer.gender} onChange={update('gender')}><option value="">Gender</option><option>Female</option><option>Male</option><option>Other</option><option>Prefer not to say</option></select><input required type="date" value={customer.dateOfBirth} onChange={update('dateOfBirth')} /></div><button className="button full" type="submit">Pay ₹{tickets[type].price.toLocaleString('en-IN')} <span>↗</span></button>{message && <p className="form-message">{message}</p>}</form></div>
+  return <div className="modal-backdrop"><form className="checkout" onSubmit={submit}><button type="button" className="close" onClick={close}>×</button><p className="eyebrow">YOUR DETAILS · {tickets[type].name.toUpperCase()}</p><h3>Almost<br /><em>there.</em></h3>{(['name', 'email', 'mobile', 'city'] as const).map(key => <input key={key} required placeholder={key[0].toUpperCase() + key.slice(1)} type={key === 'email' ? 'email' : 'text'} value={customer[key]} onChange={update(key)} />)}<div className="form-row"><select required value={customer.gender} onChange={update('gender')}><option value="">Gender</option><option>Female</option><option>Male</option><option>Other</option><option>Prefer not to say</option></select><input required type="date" value={customer.dateOfBirth} onChange={update('dateOfBirth')} /></div><button className="button full" type="submit">Pay ₹{tickets[type].price.toLocaleString('en-IN')} <span>↗</span></button>{message && <p className="form-message">{message}</p>}{downloadUrl && <a className="button full" href={downloadUrl}>Download PDF ticket ↘</a>}</form></div>
 }
 
 function PublicSite() {

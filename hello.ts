@@ -105,6 +105,19 @@ export default async function api(request: Request): Promise<Response> {
     const order = orders[0]; const types = await sql`select name from ticket_types where id=${order.ticket_type_id}`; const number = ticketNumber(); const created = await sql`insert into tickets (order_id,ticket_number,qr_token) values (${order.id},${number},${randomUUID()}) returning *`; const pdf = await createPdf({ number, name: order.customer_name, email: order.email, type: types[0].name, amount: order.amount_paise }); const mail = await sendEmail({ number, name: order.customer_name, email: order.email, type: types[0].name, amount: order.amount_paise }, pdf); await sql`update tickets set email_status=${mail.ok ? 'sent' : 'failed'} where id=${created[0].id}`
     return json({ ok: true, ticketNumber: number })
   }
+  if (url.pathname === '/orders/status' && request.method === 'GET') {
+    const orderId = url.searchParams.get('orderId'); if (!orderId) return json({ error: 'orderId is required' }, 400)
+    const rows = await sql`select o.status,o.razorpay_order_id,t.ticket_number,t.qr_token from orders o left join tickets t on t.order_id=o.id where o.razorpay_order_id=${orderId} limit 1`
+    if (!rows[0]) return json({ error: 'Order not found' }, 404)
+    return json({ status: rows[0].status, ticketNumber: rows[0].ticket_number || null, downloadUrl: rows[0].ticket_number && rows[0].qr_token ? `/tickets/download?ticketNumber=${encodeURIComponent(rows[0].ticket_number)}&token=${encodeURIComponent(rows[0].qr_token)}` : null })
+  }
+  if (url.pathname === '/tickets/download' && request.method === 'GET') {
+    const number = url.searchParams.get('ticketNumber'); const token = url.searchParams.get('token'); if (!number || !token) return new Response('Missing ticket credentials', { status: 400 })
+    const rows = await sql`select t.ticket_number,t.qr_token,o.customer_name,o.email,o.amount_paise,tt.name as ticket_type from tickets t join orders o on o.id=t.order_id join ticket_types tt on tt.id=o.ticket_type_id where t.ticket_number=${number} and t.qr_token=${token} and o.status='paid' limit 1`
+    if (!rows[0]) return new Response('Ticket not found', { status: 404 })
+    const pdf = await createPdf({ number: rows[0].ticket_number, name: rows[0].customer_name, email: rows[0].email, type: rows[0].ticket_type, amount: rows[0].amount_paise })
+    return new Response(pdf, { headers: { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${rows[0].ticket_number}.pdf"`, 'cache-control': 'private, no-store' } })
+  }
   if (url.pathname === '/tickets/validate' && request.method === 'POST') { if (!authorized(request, ['admin', 'staff'])) return json({ error: 'Unauthorized' }, 401); const input = await body(request); const rows = await sql`select t.*,o.customer_name,o.email,o.mobile,tt.name as ticket_type from tickets t join orders o on o.id=t.order_id join ticket_types tt on tt.id=o.ticket_type_id where t.ticket_number=${input.ticketNumber} or t.qr_token=${input.qrToken} limit 1`; return rows[0] ? json(rows[0]) : json({ error: 'Ticket not found' }, 404) }
   return json({ error: 'Not found' }, 404)
 }
