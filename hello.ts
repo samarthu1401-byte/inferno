@@ -38,10 +38,10 @@ export default async function api(request: Request): Promise<Response> {
   if (url.pathname === '/health') return json({ ok: true, service: 'inferno-api' })
   if (url.pathname === '/events' && request.method === 'GET') return json(await sql`select e.*, coalesce(json_agg(t order by t.price_paise) filter (where t.id is not null),'[]') as ticket_types from events e left join ticket_types t on t.event_id=e.id where e.published=true group by e.id order by e.date`)
   if (url.pathname === '/orders' && request.method === 'POST') {
-    const input = await body(request); const type = await sql`select * from ticket_types where id=${input.ticketTypeId} and active=true limit 1`; if (!type[0]) return json({ error: 'Ticket type unavailable' }, 400)
+    const input = await body(request); const type = await sql`select * from ticket_types where (id::text=${input.ticketTypeId} or lower(name)=lower(coalesce(${input.ticketTypeName || null}, case when ${input.ticketTypeId}='general' then 'General Access' when ${input.ticketTypeId}='vip' then 'VIP Experience' else '' end))) and active=true limit 1`; if (!type[0]) return json({ error: 'Ticket type unavailable' }, 400)
     const amount = Number(type[0].price_paise); const auth = btoa(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`)
     const rp = await fetch('https://api.razorpay.com/v1/orders', { method: 'POST', headers: { Authorization: `Basic ${auth}`, 'content-type': 'application/json' }, body: JSON.stringify({ amount, currency: 'INR', receipt: `inf-${Date.now()}`, notes: { email: input.email } }) }); const order = await rp.json()
-    const saved = await sql`insert into orders (razorpay_order_id,status,customer_name,email,mobile,gender,date_of_birth,city,amount_paise,ticket_type_id) values (${order.id},'created',${input.name},${input.email},${input.mobile},${input.gender || null},${input.dateOfBirth || null},${input.city},${amount},${input.ticketTypeId}) returning id`
+    const saved = await sql`insert into orders (razorpay_order_id,status,customer_name,email,mobile,gender,date_of_birth,city,amount_paise,ticket_type_id) values (${order.id},'created',${input.name},${input.email},${input.mobile},${input.gender || null},${input.dateOfBirth || null},${input.city},${amount},${type[0].id}) returning id`
     return json({ orderId: order.id, amount, currency: 'INR', orderRecordId: saved[0].id, keyId: process.env.RAZORPAY_KEY_ID })
   }
   if (url.pathname === '/webhooks/razorpay' && request.method === 'POST') {
