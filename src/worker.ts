@@ -7,9 +7,19 @@ export default {
       const target = new URL(neonApi + incoming.pathname.slice(4) + incoming.search)
       return fetch(new Request(target, request))
     }
+    if (incoming.pathname === '/admin' || incoming.pathname === '/staff') {
+      return fetch(new Request(new URL('/', request.url), request))
+    }
     // The Cloudflare Vite dev adapter does not inject ASSETS. Let Vite serve
     // the request locally; deployed Workers still use the asset binding.
-    if (!env?.ASSETS) return fetch(request)
-    return env.ASSETS.fetch(request)
+    if (!env?.ASSETS) {
+      return fetch(request)
+    }
+    const asset = await env.ASSETS.fetch(request)
+    if (asset.status === 404 && !incoming.pathname.includes('.')) {
+      const fallback = new URL('/index.html', request.url)
+      return env.ASSETS.fetch(new Request(fallback, request))
+    }
+    return asset
   },
 }
