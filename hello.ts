@@ -100,8 +100,9 @@ export default async function api(request: Request): Promise<Response> {
   }
   if (url.pathname === '/webhooks/razorpay' && request.method === 'POST') {
     const raw = await request.text(); const signature = request.headers.get('x-razorpay-signature') || ''; const expected = createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET || '').update(raw).digest('hex'); if (signature !== expected) return json({ error: 'Invalid signature' }, 401)
-    const event = JSON.parse(raw); if (event.event !== 'payment.captured') return json({ ok: true, ignored: true })
-    const payment = event.payload.payment.entity; const orders = await sql`update orders set status='paid',razorpay_payment_id=${payment.id},paid_at=now() where razorpay_order_id=${payment.order_id} and status <> 'paid' returning *`; if (!orders[0]) return json({ ok: true, duplicate: true })
+    const event = JSON.parse(raw); if (!['payment.captured', 'order.paid'].includes(event.event)) return json({ ok: true, ignored: true })
+    const payment = event.payload.payment?.entity; const paidOrder = event.payload.order?.entity; const razorpayOrderId = payment?.order_id || paidOrder?.id; const paymentId = payment?.id || null
+    const orders = await sql`update orders set status='paid',razorpay_payment_id=coalesce(${paymentId},razorpay_payment_id),paid_at=now() where razorpay_order_id=${razorpayOrderId} and status <> 'paid' returning *`; if (!orders[0]) return json({ ok: true, duplicate: true })
     const order = orders[0]; const types = await sql`select name from ticket_types where id=${order.ticket_type_id}`; const number = ticketNumber(); const created = await sql`insert into tickets (order_id,ticket_number,qr_token) values (${order.id},${number},${randomUUID()}) returning *`; const pdf = await createPdf({ number, name: order.customer_name, email: order.email, type: types[0].name, amount: order.amount_paise }); const mail = await sendEmail({ number, name: order.customer_name, email: order.email, type: types[0].name, amount: order.amount_paise }, pdf); await sql`update tickets set email_status=${mail.ok ? 'sent' : 'failed'} where id=${created[0].id}`
     return json({ ok: true, ticketNumber: number })
   }
