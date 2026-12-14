@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { sanityImageUrl } from '../sanity'
 import type { SanityEvent } from '../sanity'
 
-export function PageCurtain() {
+export function PageCurtain({ event }: { event?: SanityEvent | null }) {
   const [lifted, setLifted] = useState(false)
 
   useEffect(() => {
@@ -62,7 +62,7 @@ export function PageCurtain() {
   return (
     <div className={`page-curtain${lifted ? ' is-lifted' : ''}`} aria-hidden="true">
       <div className="page-curtain__inner">
-        <span className="page-curtain__mark">NEW YEAR INFERNO</span>
+        <span className="page-curtain__mark">{event?.siteSettings?.brandName || event?.title || 'NEW YEAR INFERNO'}</span>
         <span className="page-curtain__line">
           <i />
         </span>
@@ -142,11 +142,16 @@ export function SiteNav({ activePage, isTicketsPage = false, event }: NavProps) 
   const navEditions = event?.siteSettings?.navEditionsLabel || 'Editions'
   const navContact = event?.siteSettings?.navContactLabel || 'Contact'
   const navTickets = event?.siteSettings?.navTicketsLabel || 'Tickets'
+  const navPhotos = event?.siteSettings?.navPhotosLabel || 'The photos'
+  const navPractical = event?.siteSettings?.navPracticalLabel || 'Practical'
+  const navMenu = event?.siteSettings?.navMenuLabel || 'Menu'
+  const calmView = event?.siteSettings?.calmViewLabel || 'Calm view'
+  const brandName = event?.siteSettings?.brandName || event?.title || 'New Year Inferno'
 
   return (
     <header className={`site-nav${scrolled ? ' is-scrolled' : ''}${ticketsLater ? ' tickets-later' : ''}`}>
-      <a className="monogram has-logo" href="/" aria-label="New Year Inferno home">
-        <img src={logoSrc} alt={event?.siteSettings?.brandName || 'New Year Inferno'} width={480} height={338} decoding="async" />
+      <a className="monogram has-logo" href="/" aria-label={`${brandName} home`}>
+        <img src={logoSrc} alt={brandName} width={480} height={338} decoding="async" />
       </a>
 
       <nav className="desktop-nav" aria-label="Main navigation">
@@ -165,14 +170,14 @@ export function SiteNav({ activePage, isTicketsPage = false, event }: NavProps) 
           type="button"
           data-motion-toggle
           aria-pressed="false"
-          aria-label="Turn on calm view"
+          aria-label={`Turn on ${calmView.toLowerCase()}`}
         >
           <svg className="calm-toggle__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <circle cx="12" cy="12" r="9.6" />
             <circle className="calm-toggle__head" cx="12" cy="7.1" r="1.25" />
             <path d="M7.6 9.6c1.5.4 2.9.6 4.4.6s2.9-.2 4.4-.6M12 10.2v3.5m0 0-2.3 4.1m2.3-4.1 2.3 4.1" />
           </svg>
-          <span className="calm-toggle__label">Calm view</span>
+          <span className="calm-toggle__label">{calmView}</span>
         </button>
         <a
           className="button button-small"
@@ -188,33 +193,33 @@ export function SiteNav({ activePage, isTicketsPage = false, event }: NavProps) 
           aria-controls="mobile-menu"
           onClick={() => setMobileOpen(prev => !prev)}
         >
-          Menu
+          {navMenu}
         </button>
       </div>
 
       <nav id="mobile-menu" className="mobile-menu" aria-label="Mobile navigation" hidden={!mobileOpen}>
         <a href={isHome ? '#avond' : '/'} onClick={() => setMobileOpen(false)}>
-          The night
+          {navNight}
         </a>
         <a
           href="/edities.html"
           aria-current={activePage === 'edities' ? 'page' : undefined}
           onClick={() => setMobileOpen(false)}
         >
-          All editions
+          {navEditions}
         </a>
         <a href={isHome ? '#herinneringen' : '/#herinneringen'} onClick={() => setMobileOpen(false)}>
-          The photos
+          {navPhotos}
         </a>
         <a href={isHome ? '#info' : '/#info'} onClick={() => setMobileOpen(false)}>
-          Practical
+          {navPractical}
         </a>
         <a
           href="/contact.html"
           aria-current={activePage === 'contact' ? 'page' : undefined}
           onClick={() => setMobileOpen(false)}
         >
-          Contact
+          {navContact}
         </a>
       </nav>
     </header>
@@ -247,6 +252,10 @@ export function SiteFooter({ isHome = false, activePage = 'home', event }: Foote
   const statementAccent = event?.siteSettings?.footerStatementAccent || 'Friday.'
   const exploreTitle = event?.siteSettings?.footerExploreHeading || 'Explore'
   const followTitle = event?.siteSettings?.footerFollowHeading || 'Follow us'
+  const nextEditionLabel = event?.siteSettings?.footerNextEditionLabel || 'Next edition'
+  const homeBaseLabel = event?.siteSettings?.footerHomeBaseLabel || 'Home base'
+  const partnerLabel = event?.siteSettings?.footerPartnerLabel || 'Become a partner'
+  const instagramLabel = event?.siteSettings?.footerInstagramLabel || 'Instagram'
 
   return (
     <footer className={`site-footer${isHome ? ' finale' : ''}`}>
@@ -254,7 +263,9 @@ export function SiteFooter({ isHome = false, activePage = 'home', event }: Foote
         <a
           className="footer-statement"
           href={activePage === 'tickets' ? '/' : '/tickets.html'}
-          aria-label={activePage === 'tickets' ? 'See you Friday. Back to the night' : 'See you Friday. View the next edition'}
+          aria-label={activePage === 'tickets'
+            ? event?.siteSettings?.footerStatementTicketsAria || `${statement1} ${statementAccent} Back to the night`
+            : event?.siteSettings?.footerStatementHomeAria || `${statement1} ${statementAccent} View the next edition`}
         >
           <span>{statement1}</span> <em>{statementAccent}</em>
         </a>
@@ -267,13 +278,13 @@ export function SiteFooter({ isHome = false, activePage = 'home', event }: Foote
               <p>{tagline}</p>
               <dl className="footer-facts">
                 <div>
-                  <dt>Next edition</dt>
+                  <dt>{nextEditionLabel}</dt>
                   <dd data-next-label>
                     {dateLabel} · {brand}
                   </dd>
                 </div>
                 <div>
-                  <dt>Home base</dt>
+                  <dt>{homeBaseLabel}</dt>
                   <dd>
                     <a href={mapsUrl} target="_blank" rel="noopener">
                       {venue} · {neighborhood}, {city}
@@ -307,7 +318,7 @@ export function SiteFooter({ isHome = false, activePage = 'home', event }: Foote
                   </a>
                 </li>
                 <li>
-                  <a href="/contact.html?onderwerp=partner">Become a partner</a>
+                  <a href="/contact.html?onderwerp=partner">{partnerLabel}</a>
                 </li>
               </ul>
             </nav>
@@ -334,7 +345,7 @@ export function SiteFooter({ isHome = false, activePage = 'home', event }: Foote
                       <circle cx="12" cy="12" r="4.1" />
                       <circle cx="17.4" cy="6.6" r="1.15" fill="currentColor" stroke="none" />
                     </svg>
-                    Instagram
+                    {instagramLabel}
                   </a>
                 </li>
               </ul>

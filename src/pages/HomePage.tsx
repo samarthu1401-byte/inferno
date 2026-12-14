@@ -110,6 +110,7 @@ export function HomePage() {
               .filter((t: any) => t.active !== false)
               .map((t: any) => ({
                 id: t.id,
+                sanityId: t.sanity_id,
                 name: t.name,
                 price: Math.round(Number(t.price_paise) / 100),
                 inventory: Number(t.inventory),
@@ -239,6 +240,7 @@ export function HomePage() {
   const neighborhood = content?.neighborhood || 'Indiranagar'
   const city = content?.city || 'Bengaluru'
   const ageRestriction = content?.ageRestriction || '25+'
+  const siteCopy = content?.siteSettings
   const timeLabel = content?.timeLabel || '7:00 PM onwards'
   const mapsUrl = content?.mapsUrl || 'https://www.google.com/maps/search/?api=1&query=Indiranagar%2C+Bengaluru'
   const igHandle = content?.instagramHandle || content?.siteSettings?.instagramHandle || '@surya.groups'
@@ -267,9 +269,10 @@ export function HomePage() {
 
   const ticketList: TicketOption[] = content?.ticketTypes?.length
     ? content.ticketTypes.map(t => {
-      const matchedLive = liveTickets?.find(l => l.name.toLowerCase() === t.name.toLowerCase())
+    const matchedLive = liveTickets?.find(l => l.sanityId === t._id || l.name.toLowerCase() === t.name.toLowerCase())
       return {
         id: matchedLive?.id || t.tierCode || t.name,
+        sanityId: t._id,
         tierCode: t.tierCode,
         name: t.name,
         badge: t.badge,
@@ -341,10 +344,26 @@ export function HomePage() {
 
   const saleStatusLabel =
     content?.saleStatus === 'sold_out'
-      ? 'Sold out'
+      ? content?.ticketSoldOutLabel || 'Sold out'
       : content?.saleStatus === 'coming_soon'
-        ? 'Tickets coming soon'
-        : 'Tickets'
+        ? content?.ticketComingSoonLabel || 'Tickets coming soon'
+        : content?.saleStatus === 'closed'
+          ? content?.ticketClosedLabel || 'Ticket sales closed'
+          : content?.ticketEyebrow || 'Tickets'
+  const saleIsOpen = !content?.saleStatus || content.saleStatus === 'open'
+  const unavailableTicketLabel = content?.saleStatus === 'coming_soon'
+    ? content.ticketComingSoonLabel || 'Tickets coming soon'
+    : content?.saleStatus === 'closed'
+      ? content.ticketClosedLabel || 'Ticket sales closed'
+      : content?.ticketSoldOutLabel || 'Sold out'
+  const heroStageFacts = content?.heroStageFacts?.length === 4
+    ? content.heroStageFacts
+    : [
+      { label: 'DOORS OPEN', value: timeLabel },
+      { label: 'SOUND', value: 'Live DJs & Anthems' },
+      { label: 'MIDNIGHT', value: 'Countdown Drop' },
+      { label: 'ENTRY', value: `${ageRestriction} · Curated Crowd` },
+    ]
 
   const ballLabels =
     content?.ballLabels?.length === 3
@@ -416,6 +435,7 @@ export function HomePage() {
             )}
 
             <div className="hero-content">
+              {content?.eyebrow && <p className="eyebrow">{content.eyebrow}</p>}
               <div className="hero-words" aria-label={heroWords.join(' ')}>
                 <span className="hero-word word-shine">{heroWords[0]}</span>
                 <span className="hero-word word-dance">{heroWords[1]}</span>
@@ -475,48 +495,38 @@ export function HomePage() {
                 <span className="ball-label__word-slot">{ballLabels[0].word || heroWords[0]}</span>
                 <span className="ball-label__tagline">
                   {ballLabels[0].tagline || 'All eyes on you.'}
-                  <small className="ball-tagline-detail">31 Dec · {timeLabel}</small>
+                  <small className="ball-tagline-detail">{ballLabels[0].detail || `31 Dec · ${timeLabel}`}</small>
                 </span>
               </div>
               <div className="ball-label ball-label--right">
                 <span className="ball-label__word-slot">{ballLabels[1].word || heroWords[1]}</span>
                 <span className="ball-label__tagline">
                   {ballLabels[1].tagline || 'Till the lights come on.'}
-                  <small className="ball-tagline-detail">Live DJs · Midnight drop</small>
+                  <small className="ball-tagline-detail">{ballLabels[1].detail || 'Live DJs · Midnight drop'}</small>
                 </span>
               </div>
               <div className="ball-label ball-label--bottom">
                 <span className="ball-label__word-slot">{ballLabels[2].word || heroWords[2]}</span>
                 <span className="ball-label__tagline">
                   {ballLabels[2].tagline || "Like it's your last Friday."}
-                  <small className="ball-tagline-detail">{venue} · {neighborhood}, {city} · {ageRestriction}</small>
+                  <small className="ball-tagline-detail">{ballLabels[2].detail || `${venue} · ${neighborhood}, ${city} · ${ageRestriction}`}</small>
                 </span>
               </div>
             </div>
 
             <div className="stage-beat-layer stage-beat-layer--two" aria-hidden="true">
               <div className="stage-beat-top">
-                <span className="stage-beat-kicker">THE NIGHT · ONE STAGE · ONE CROWD</span>
+                <span className="stage-beat-kicker">{content?.heroStageKicker || 'THE NIGHT · ONE STAGE · ONE CROWD'}</span>
                 <span className="stage-beat-sub">{venue} · {neighborhood}, {city}</span>
               </div>
               <div className="stage-orbital-halo stage-orbital-halo--warm" />
               <div className="stage-beat-bottom-bar">
-                <span>
-                  <b>DOORS OPEN</b>
-                  {timeLabel}
-                </span>
-                <span>
-                  <b>SOUND</b>
-                  Live DJs &amp; Anthems
-                </span>
-                <span>
-                  <b>MIDNIGHT</b>
-                  Countdown Drop
-                </span>
-                <span>
-                  <b>ENTRY</b>
-                  {ageRestriction} · Curated Crowd
-                </span>
+                {heroStageFacts.map((fact, index) => (
+                  <span key={index}>
+                    <b>{fact.label}</b>
+                    {fact.value}
+                  </span>
+                ))}
               </div>
             </div>
 
@@ -535,7 +545,7 @@ export function HomePage() {
                 height={574}
                 decoding="async"
               />
-              <span className="ball-hint">Touch the night.</span>
+              <span className="ball-hint">{content?.heroBallHint || 'Touch the night.'}</span>
             </button>
 
             <div className="story-copy" aria-hidden="true" />
@@ -570,7 +580,7 @@ export function HomePage() {
 
         <section className="ticketshop" id="tickets" aria-labelledby="tickets-title">
           <div className="ticketshop__inner">
-            <div className="shop" data-shop data-react-shop="true" data-sale={content?.saleStatus === 'sold_out' ? 'sold-out' : 'open'}>
+            <div className="shop" data-shop data-react-shop="true" data-sale={content?.saleStatus || 'open'}>
               <header className="ticketshop__head">
                 <span className="eyebrow" data-shop-status>
                   {content?.ticketEyebrow || saleStatusLabel}
@@ -589,7 +599,7 @@ export function HomePage() {
               <div className="shop__list" data-shop-list>
                 {ticketList.map((ticket, i) => {
                   const soldOut =
-                    content?.saleStatus === 'sold_out' ||
+                    !saleIsOpen ||
                     (typeof ticket.inventory === 'number' &&
                       typeof ticket.sold === 'number' &&
                       ticket.sold >= ticket.inventory)
@@ -606,7 +616,7 @@ export function HomePage() {
                         {ticket.note && <span className="shop__benefits">{ticket.note}</span>}
                       </span>
                       <span className="shop__row-right">
-                        <span className="shop__price">{soldOut ? 'Sold out' : formatINR(ticket.price)}</span>
+                      <span className="shop__price">{soldOut ? (!saleIsOpen ? unavailableTicketLabel : content?.ticketSoldOutLabel || 'Sold out') : formatINR(ticket.price)}</span>
                       </span>
                     </button>
                   )
@@ -616,16 +626,17 @@ export function HomePage() {
               <button
                 type="button"
                 className="shop__cta"
+                disabled={!saleIsOpen}
                 onClick={() => setSelectedTicket(ticketList[0] || DEFAULT_TICKETS[0])}
               >
-                {content?.ticketOrderCtaLabel || 'Order your tickets'}{' '}
+                {saleIsOpen ? content?.ticketOrderCtaLabel || 'Order your tickets' : unavailableTicketLabel}{' '}
               </button>
               <p className="shop__fineprint" data-shop-note>
                 {content?.ticketFineprint || 'Tap a ticket tier above to book securely via Razorpay.'}
               </p>
               <p className="shop__remind">
                 <a className="text-link" data-calendar-link hidden>
-                  Add to calendar
+                  {content?.calendarLabel || 'Add to calendar'}
                 </a>
               </p>
               <a className="text-link ticketshop__archive" href="/edities.html">
@@ -720,18 +731,18 @@ export function HomePage() {
               <div className="card agenda-card">
                 <header className="agenda-head">
                   <a className="agenda-all-editions" href="/edities.html">
-                    All editions
+                    {siteCopy?.allEditionsLabel || 'All editions'}
                   </a>
                 </header>
                 <div className="agenda-ticket-stage" data-ticket-stage>
                   <div className="agenda-ticket-shadow" aria-hidden="true" />
                   <div className="agenda-ticket-back agenda-ticket-back--far" aria-hidden="true">
                     <span>{brandTitle}</span>
-                    <i>ADMIT ONE</i>
+                    <i>{siteCopy?.admitOneLabel || 'ADMIT ONE'}</i>
                   </div>
                   <div className="agenda-ticket-back agenda-ticket-back--near" aria-hidden="true">
                     <span>{brandTitle}</span>
-                    <i>ADMIT ONE</i>
+                    <i>{siteCopy?.admitOneLabel || 'ADMIT ONE'}</i>
                   </div>
                   <a className="agenda-ticket" href="#tickets" aria-describedby="agenda-ticket-status">
                     <span className="agenda-ticket-foil" aria-hidden="true" />
@@ -757,13 +768,13 @@ export function HomePage() {
                       <span className="agenda-ticket-year" data-agenda-year>
                         {agendaYear}
                       </span>
-                      <span className="agenda-ticket-admit">ADMIT ONE</span>
+                      <span className="agenda-ticket-admit">{siteCopy?.admitOneLabel || 'ADMIT ONE'}</span>
                     </span>
                   </a>
                 </div>
                 <div className="agenda-ticket-footer">
                   <span id="agenda-ticket-status" data-bento-ticket-status>
-                    Tickets on sale
+                    {content?.ticketsOnSaleLabel || 'Tickets on sale'}
                   </span>
                 </div>
               </div>
@@ -800,7 +811,7 @@ export function HomePage() {
                   type="button"
                   aria-label={`${brandTitle}, since ${content?.sinceYear || '2025'}. Tap to make the mirrors dance.`}
                 >
-                  <span className="eyebrow">Since</span>
+                  <span className="eyebrow">{siteCopy?.sinceLabel || 'Since'}</span>
                   <span className="since-year" data-since-year>
                     {content?.sinceYear || '2025'}
                   </span>
@@ -844,16 +855,16 @@ export function HomePage() {
                             <span className="collectible-caption">
                               <small>{item.code}</small>
                               <strong>{item.title}</strong>
-                              <span aria-hidden="true">Flip </span>
+                              <span aria-hidden="true">{siteCopy?.socialFlipLabel || 'Flip'} </span>
                             </span>
                           </button>
                           <div className="collectible-back" id={`social-card-${idx + 1}`} aria-hidden="true">
                             <p>{item.caption}</p>
                             <a className="text-link" href={igUrl} target="_blank" rel="noopener">
-                              More on Instagram{' '}
+                              {siteCopy?.socialMoreLabel || 'More on Instagram'}{' '}
                             </a>
                             <button type="button" data-photo-back aria-label={`Show the front: ${item.title}`}>
-                              Back
+                              {siteCopy?.socialBackLabel || 'Back'}
                             </button>
                           </div>
                         </div>
@@ -862,7 +873,7 @@ export function HomePage() {
                   ))}
                 </div>
                 <span className="card-tag">
-                  <span>Tap a photo </span>
+                  <span>{siteCopy?.socialTapHint || 'Tap a photo'} </span>
                 </span>
               </div>
 
@@ -875,7 +886,7 @@ export function HomePage() {
                     {city}
                   </p>
                   <a className="text-link" href={mapsUrl} target="_blank" rel="noopener">
-                    Get directions{' '}
+                    {siteCopy?.mapDirectionsLabel || 'Get directions'}{' '}
                   </a>
                 </div>
                 <div className="location-map">
@@ -904,7 +915,7 @@ export function HomePage() {
                 <div className="bento-clock" aria-hidden="true" />
                 <p data-countdown>{content?.countdownDefaultText || 'A date to look forward to.'}</p>
                 <a className="text-link calendar-link" data-calendar-link hidden>
-                  Add to calendar{' '}
+                  {content?.calendarLabel || 'Add to calendar'}{' '}
                 </a>
               </div>
             </div>
@@ -990,11 +1001,11 @@ export function HomePage() {
                 <span data-gallery-count aria-live="polite">
                   01 / {String(gallery.length).padStart(2, '0')}
                 </span>
-                <button className="circle-button" type="button" data-gallery-prev aria-label="Previous photo">
-                  Previous
+                <button className="circle-button" type="button" data-gallery-prev aria-label={siteCopy?.galleryPreviousLabel || 'Previous photo'}>
+                  {siteCopy?.galleryPreviousLabel || 'Previous'}
                 </button>
-                <button className="circle-button" type="button" data-gallery-next aria-label="Next photo">
-                  Next
+                <button className="circle-button" type="button" data-gallery-next aria-label={siteCopy?.galleryNextLabel || 'Next photo'}>
+                  {siteCopy?.galleryNextLabel || 'Next'}
                 </button>
               </div>
             </header>
@@ -1058,7 +1069,7 @@ export function HomePage() {
         <section className="stage-morning" id="info" aria-labelledby="info-title">
           <header className="morning-head section-width">
             <h2 id="info-title">
-              {content?.practicalHeading || 'Good to'} <em>know.</em>
+              {content?.practicalHeading || 'Good to'} <em>{content?.practicalAccent || 'know.'}</em>
             </h2>
           </header>
 
@@ -1103,9 +1114,9 @@ export function HomePage() {
                 </details>
               ))}
               <p className="faq-more">
-                Can’t find your question?{' '}
+              {siteCopy?.faqMoreQuestion || 'Can’t find your question?'}{' '}
                 <a className="text-link" href="/contact.html">
-                  Send us a message
+                {siteCopy?.faqMoreCta || 'Send us a message'}
                 </a>
               </p>
             </div>
@@ -1141,6 +1152,7 @@ export function HomePage() {
         <CheckoutModal
           option={selectedTicket}
           formConfig={content?.checkoutForm}
+          event={content}
           close={() => setSelectedTicket(null)}
         />
       )}

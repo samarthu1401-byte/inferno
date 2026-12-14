@@ -2,6 +2,7 @@ export const API = import.meta.env.VITE_API_URL || '/api'
 
 export type TicketOption = {
   id?: string
+  sanityId?: string
   tierCode?: string
   name: string
   badge?: string
@@ -38,14 +39,17 @@ export function formatINR(rupees: number) {
 }
 
 let cachedEventsPromise: Promise<unknown[] | null> | null = null
+let cachedEventsAt = 0
 export function loadPublicEvents(forceRefresh = false): Promise<unknown[] | null> {
-  if (cachedEventsPromise && !forceRefresh) return cachedEventsPromise
-  cachedEventsPromise = fetch(`${API}/events`)
+  if (cachedEventsPromise && !forceRefresh && Date.now() - cachedEventsAt < 15_000) return cachedEventsPromise
+  cachedEventsPromise = fetch(`${API}/events`, { cache: 'no-store' })
     .then(r => (r.ok ? r.json() : null))
     .then(data => (Array.isArray(data) ? data : null))
     .catch(() => {
       cachedEventsPromise = null
+      cachedEventsAt = 0
       return null
     })
+  cachedEventsAt = Date.now()
   return cachedEventsPromise
 }

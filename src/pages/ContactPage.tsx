@@ -41,12 +41,16 @@ export function ContactPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!name.trim() || message.trim().length < 5) {
-      setStatus('Please enter your name and a message of at least 5 characters.')
+    if (!name.trim()) {
+      setStatus(settings?.contactValidationMessage || 'Please enter your name.')
+      return
+    }
+    if (message.trim().length < 5) {
+      setStatus(settings?.contactMinLengthMessage || 'Please enter a message of at least 5 characters.')
       return
     }
     setSending(true)
-    setStatus('Sending…')
+    setStatus(settings?.contactSendingLabel || 'Sending…')
     setDraft('')
 
     try {
@@ -64,11 +68,11 @@ export function ContactPage() {
         throw new Error('Could not send right now')
       }
     } catch {
-      const formatted = `Hello NEW YEAR INFERNO,\n\n${message.trim()}\n\nRegards,\n${name.trim()}${
+      const formatted = `Hello ${content?.siteSettings?.brandName || content?.title || 'NEW YEAR INFERNO'},\n\n${message.trim()}\n\nRegards,\n${name.trim()}${
         email.trim() ? `\n${email.trim()}` : ''
       }\nSubject: ${subject}`
       setDraft(formatted)
-      setStatus('Direct send unavailable right now. Copy your message below and send it on Instagram DM or call us.')
+      setStatus(settings?.contactFallbackStatus || 'Direct send unavailable right now. Copy your message below and send it on Instagram DM or call us.')
     } finally {
       setSending(false)
     }
@@ -85,7 +89,7 @@ export function ContactPage() {
 
   return (
     <>
-      <PageCurtain />
+      <PageCurtain event={content} />
       <a className="skip-link" href="#inhoud">
         Skip to content
       </a>
@@ -195,7 +199,7 @@ export function ContactPage() {
               {draft && (
                 <div>
                   <label>
-                    Copy your message below
+                    {settings?.contactFallbackLabel || 'Copy your message below'}
                     <textarea readOnly rows={7} value={draft} />
                   </label>
                 </div>
@@ -211,45 +215,55 @@ export function ContactPage() {
               </div>
               <p className="instagram-stats">
                 <span>
-                  <strong>59</strong> posts
+                  <strong>{content?.instagramPostsCount ?? 59}</strong> {settings?.contactPostsLabel || 'posts'}
                 </span>
                 <span>
-                  <strong>827</strong> followers
+                  <strong>{content?.instagramFollowersCount ?? 827}</strong> {settings?.contactFollowersLabel || 'followers'}
                 </span>
                 <span>
-                  <strong>709</strong> following
+                  <strong>{content?.instagramFollowingCount ?? 709}</strong> {settings?.contactFollowingLabel || 'following'}
                 </span>
               </p>
-              <p>For questions about tickets, the next edition or a night you still remember.</p>
+              <p>{settings?.contactInstagramDescription || 'For questions about tickets, the next edition or a night you still remember.'}</p>
               <a className="text-link" href={igUrl} target="_blank" rel="noopener">
-                Send us a DM{' '}
+                {settings?.contactInstagramCtaLabel || 'Send us a DM'}{' '}
               </a>
             </section>
 
+            {settings?.contactEmail && (
+              <section>
+                <h2>{settings.contactEmailHeading || 'Email us'}</h2>
+                <p>{settings.contactEmailDescription || 'Send us a note about the event.'}</p>
+                <a className="text-link" href={`mailto:${settings.contactEmail}`}>
+                  {settings.contactEmailCtaLabel || settings.contactEmail}
+                </a>
+              </section>
+            )}
+
             <section>
-              <h2>Call us</h2>
+              <h2>{settings?.contactCallHeading || 'Call us'}</h2>
               <p className="contact-address">
                 <a href={telHref}>{phone}</a>
               </p>
-              <p>For tickets, VIP entry or anything about the night.</p>
+              <p>{settings?.contactCallDescription || 'For tickets, VIP entry or anything about the night.'}</p>
               <a className="text-link" href={telHref}>
-                Call 88844 44652{' '}
+                {settings?.contactCallCtaLabel || `Call ${phone.replace(/^\+91\s*/, '')}`}{' '}
               </a>
             </section>
 
             <section>
-              <h2>{venue}</h2>
+              <h2>{settings?.contactVenueHeading || venue}</h2>
               <p className="contact-address">
-                {neighborhood}, {city}
+                {content?.address || `${neighborhood}, ${city}`}
               </p>
-              <p>Our home base. Venue and times can vary per edition.</p>
+              <p>{settings?.contactVenueDescription || 'Our home base. Venue and times can vary per edition.'}</p>
               <a className="text-link" href={mapsUrl} target="_blank" rel="noopener">
-                Get directions{' '}
+                {settings?.contactDirectionsLabel || 'Get directions'}{' '}
               </a>
             </section>
 
             <section className="contact-partner">
-              <h2>Become a partner.</h2>
+              <h2>{settings?.contactPartnerHeading || 'Become a partner.'}</h2>
               <p>
                 {content?.siteSettings?.partnerPitch ||
                   'NEW YEAR INFERNO is made possible by local businesses. Tell us about your business and your idea.'}
@@ -263,7 +277,7 @@ export function ContactPage() {
                   document.getElementById('bericht')?.scrollIntoView({ behavior: 'smooth' })
                 }}
               >
-                Tell us{' '}
+                {settings?.contactPartnerCtaLabel || 'Tell us'}{' '}
               </a>
             </section>
           </aside>

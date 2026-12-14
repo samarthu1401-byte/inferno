@@ -105,6 +105,31 @@ export type SanityCheckoutFormConfig = {
   customFields?: SanityCustomField[]
   submitButtonLabel?: string
   secureNote?: string
+  closeLabel?: string
+  doneLabel?: string
+  checkoutDismissedLabel?: string
+  checkoutUnavailableLabel?: string
+  dayPlaceholder?: string
+  monthPlaceholder?: string
+  yearPlaceholder?: string
+  optionalLabel?: string
+  processingLabel?: string
+  confirmedTitle?: string
+  confirmedAccent?: string
+  passLabel?: string
+  passesLabel?: string
+  passSuccessPrefix?: string
+  downloadLabel?: string
+  checkStatusLabel?: string
+  phoneError?: string
+  dobCompleteError?: string
+  dobInvalidError?: string
+  ageError?: string
+  genderError?: string
+  customFieldError?: string
+  checkoutStartingLabel?: string
+  paymentVerifyingLabel?: string
+  paymentPendingLabel?: string
 }
 
 export type SanitySiteSettings = {
@@ -115,8 +140,15 @@ export type SanitySiteSettings = {
   navEditionsLabel?: string
   navContactLabel?: string
   navTicketsLabel?: string
+  navPhotosLabel?: string
+  navPracticalLabel?: string
+  navMenuLabel?: string
+  calmViewLabel?: string
   contactPhone?: string
   contactEmail?: string
+  contactEmailHeading?: string
+  contactEmailDescription?: string
+  contactEmailCtaLabel?: string
   instagramHandle?: string
   instagramUrl?: string
   editionsTitle?: string
@@ -124,6 +156,8 @@ export type SanitySiteSettings = {
   editionsSubtitle?: string
   editionsArchiveTitle?: string
   editionsArchiveAccent?: string
+  editionsNextLabel?: string
+  editionsTicketsLabel?: string
   contactTitle?: string
   contactAccent?: string
   contactSubtitle?: string
@@ -142,10 +176,46 @@ export type SanitySiteSettings = {
   contactInstagramLabel?: string
   contactSuccessMessage?: string
   partnerPitch?: string
+  contactInstagramDescription?: string
+  contactInstagramCtaLabel?: string
+  contactPostsLabel?: string
+  contactFollowersLabel?: string
+  contactFollowingLabel?: string
+  contactCallHeading?: string
+  contactCallDescription?: string
+  contactCallCtaLabel?: string
+  contactVenueHeading?: string
+  contactVenueDescription?: string
+  contactDirectionsLabel?: string
+  contactPartnerHeading?: string
+  contactPartnerCtaLabel?: string
+  contactFallbackStatus?: string
+  contactFallbackLabel?: string
+  contactSendingLabel?: string
+  contactValidationMessage?: string
+  contactMinLengthMessage?: string
+  allEditionsLabel?: string
+  admitOneLabel?: string
+  sinceLabel?: string
+  galleryPreviousLabel?: string
+  galleryNextLabel?: string
+  socialFlipLabel?: string
+  socialMoreLabel?: string
+  socialBackLabel?: string
+  socialTapHint?: string
+  mapDirectionsLabel?: string
+  faqMoreQuestion?: string
+  faqMoreCta?: string
   footerStatementLine1?: string
   footerStatementAccent?: string
+  footerStatementTicketsAria?: string
+  footerStatementHomeAria?: string
   footerExploreHeading?: string
   footerFollowHeading?: string
+  footerNextEditionLabel?: string
+  footerHomeBaseLabel?: string
+  footerPartnerLabel?: string
+  footerInstagramLabel?: string
   legalText?: string
 }
 
@@ -159,9 +229,12 @@ export type SanityEvent = {
   tagline?: string
   scrollNote?: string
   heroWords?: string[]
-  ballLabels?: Array<{ word?: string; tagline?: string }>
+  ballLabels?: Array<{ word?: string; tagline?: string; detail?: string }>
   heroCopy?: string
   heroCtaLabel?: string
+  heroBallHint?: string
+  heroStageKicker?: string
+  heroStageFacts?: Array<{ label?: string; value?: string }>
   heroPosterKicker?: string
   posterImage?: unknown
   posterCaption?: string
@@ -209,6 +282,11 @@ export type SanityEvent = {
   ticketOrderCtaLabel?: string
   ticketFineprint?: string
   ticketArchiveLinkLabel?: string
+  ticketsOnSaleLabel?: string
+  ticketSoldOutLabel?: string
+  ticketComingSoonLabel?: string
+  ticketClosedLabel?: string
+  calendarLabel?: string
   checkoutForm?: SanityCheckoutFormConfig
   galleryItems?: SanityGalleryItem[]
   instagramHandle?: string
@@ -219,6 +297,7 @@ export type SanityEvent = {
   instagramFollowingCount?: number
   socialCollectibles?: SanitySocialCollectible[]
   practicalHeading?: string
+  practicalAccent?: string
   practicalHomeLabel?: string
   practicalNightLabel?: string
   practicalNightValue?: string
@@ -247,9 +326,12 @@ const query = encodeURIComponent(`{
 }`)
 
 let cachedSanityPromise: Promise<SanityEvent | null> | null = null
+let cachedSanityAt = 0
+const SANITY_CACHE_MS = 15_000
 
 export function loadSanityEvent(forceRefresh = false): Promise<SanityEvent | null> {
-  if (cachedSanityPromise && !forceRefresh) return cachedSanityPromise
+  if (cachedSanityPromise && !forceRefresh && Date.now() - cachedSanityAt < SANITY_CACHE_MS) return cachedSanityPromise
+  cachedSanityPromise = null
   // Use same-origin /api/sanity proxy first (avoids CORS in dev and custom domains), fallback to direct Sanity API
   const run = async (): Promise<SanityEvent | null> => {
     const endpoints = [
@@ -258,7 +340,7 @@ export function loadSanityEvent(forceRefresh = false): Promise<SanityEvent | nul
     ]
     for (const url of endpoints) {
       try {
-        const r = await fetch(url)
+        const r = await fetch(url, { cache: 'no-store' })
         if (!r.ok) continue
         const data = await r.json()
         if (!data?.result) continue
@@ -273,8 +355,10 @@ export function loadSanityEvent(forceRefresh = false): Promise<SanityEvent | nul
       }
     }
     cachedSanityPromise = null
+    cachedSanityAt = 0
     return null
   }
   cachedSanityPromise = run()
+  cachedSanityAt = Date.now()
   return cachedSanityPromise
 }

@@ -27,6 +27,7 @@ export function TicketsPage() {
               .filter((t: any) => t.active !== false)
               .map((t: any) => ({
                 id: t.id,
+                sanityId: t.sanity_id,
                 name: t.name,
                 price: Math.round(Number(t.price_paise) / 100),
                 inventory: Number(t.inventory),
@@ -52,12 +53,19 @@ export function TicketsPage() {
     year: 'numeric',
     timeZone: 'Asia/Kolkata',
   })
+  const saleIsOpen = !content?.saleStatus || content.saleStatus === 'open'
+  const unavailableTicketLabel = content?.saleStatus === 'coming_soon'
+    ? content.ticketComingSoonLabel || 'Tickets coming soon'
+    : content?.saleStatus === 'closed'
+      ? content.ticketClosedLabel || 'Ticket sales closed'
+      : content?.ticketSoldOutLabel || 'Sold out'
 
   const ticketList: TicketOption[] = content?.ticketTypes?.length
     ? content.ticketTypes.map(t => {
-        const matchedLive = liveTickets?.find(l => l.name.toLowerCase() === t.name.toLowerCase())
+        const matchedLive = liveTickets?.find(l => l.sanityId === t._id || l.name.toLowerCase() === t.name.toLowerCase())
         return {
           id: matchedLive?.id || t.tierCode || t.name,
+          sanityId: t._id,
           tierCode: t.tierCode,
           name: t.name,
           badge: t.badge,
@@ -94,7 +102,7 @@ export function TicketsPage() {
 
   return (
     <>
-      <PageCurtain />
+      <PageCurtain event={content} />
       <a className="skip-link" href="#inhoud">
         Skip to content
       </a>
@@ -105,10 +113,10 @@ export function TicketsPage() {
       <main id="inhoud" className="ticket-main">
         <section className="ticketshop ticketshop--page" id="tickets" aria-labelledby="tickets-title">
           <div className="ticketshop__inner">
-            <div className="shop" data-shop data-react-shop="true" data-sale="open">
+          <div className="shop" data-shop data-react-shop="true" data-sale={content?.saleStatus || 'open'}>
               <header className="ticketshop__head">
-                <span className="eyebrow" data-shop-status>
-                  Tickets
+              <span className="eyebrow" data-shop-status>
+                {content?.ticketEyebrow || 'Tickets'}
                 </span>
                 <h1 id="tickets-title" data-ticket-title>
                   {title}
@@ -124,7 +132,7 @@ export function TicketsPage() {
               <div className="shop__list" data-shop-list>
                 {ticketList.map((ticket, i) => {
                   const soldOut =
-                    content?.saleStatus === 'sold_out' ||
+                    !saleIsOpen ||
                     (typeof ticket.inventory === 'number' &&
                       typeof ticket.sold === 'number' &&
                       ticket.sold >= ticket.inventory)
@@ -141,7 +149,7 @@ export function TicketsPage() {
                         {ticket.note && <span className="shop__benefits">{ticket.note}</span>}
                       </span>
                       <span className="shop__row-right">
-                        <span className="shop__price">{soldOut ? 'Sold out' : formatINR(ticket.price)}</span>
+                        <span className="shop__price">{soldOut ? (!saleIsOpen ? unavailableTicketLabel : content?.ticketSoldOutLabel || 'Sold out') : formatINR(ticket.price)}</span>
                       </span>
                     </button>
                   )
@@ -151,16 +159,17 @@ export function TicketsPage() {
               <button
                 type="button"
                 className="shop__cta"
+                disabled={!saleIsOpen}
                 onClick={() => setSelectedTicket(ticketList[0] || DEFAULT_TICKETS[0])}
               >
-                {content?.ticketOrderCtaLabel || 'Order your tickets'}{' '}
+                {saleIsOpen ? content?.ticketOrderCtaLabel || 'Order your tickets' : unavailableTicketLabel}{' '}
               </button>
               <p className="shop__fineprint" data-shop-note>
                 {content?.ticketFineprint || 'Tap a ticket tier above to book securely via Razorpay.'}
               </p>
               <p className="shop__remind">
                 <a className="text-link" href={icsHref} download="new-year-inferno-2026.ics">
-                  Add to calendar
+                  {content?.calendarLabel || 'Add to calendar'}
                 </a>
               </p>
               <a className="text-link ticketshop__archive" href="/edities.html">
@@ -177,6 +186,7 @@ export function TicketsPage() {
         <CheckoutModal
           option={selectedTicket}
           formConfig={content?.checkoutForm}
+          event={content}
           close={() => setSelectedTicket(null)}
         />
       )}

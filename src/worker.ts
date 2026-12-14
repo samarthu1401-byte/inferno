@@ -26,7 +26,7 @@ export default {
         status: res.status,
         headers: {
           'content-type': 'application/json',
-          'cache-control': 'public, max-age=30',
+          'cache-control': 'no-store, max-age=0',
         },
       })
     }

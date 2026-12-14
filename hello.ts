@@ -4,6 +4,7 @@ import QRCode from 'qrcode'
 import { createHmac, randomUUID, timingSafeEqual, scryptSync, randomBytes } from 'node:crypto'
 
 const sql = neon(process.env.DATABASE_URL!)
+const sanityQueryEndpoint = 'https://v8a53peq.api.sanity.io/v2025-01-01/data/query/production'
 let schemaReady: Promise<void> | undefined
 
 async function ensureSchema() {
@@ -12,8 +13,15 @@ async function ensureSchema() {
     const statements = [
       `create extension if not exists pgcrypto`,
       `create table if not exists events (id uuid primary key default gen_random_uuid(), slug text unique not null, name text not null, date timestamptz not null, venue text not null, description text, published boolean not null default true, created_at timestamptz not null default now())`,
-      `create table if not exists ticket_types (id uuid primary key default gen_random_uuid(), event_id uuid not null references events(id) on delete cascade, name text not null, price_paise integer not null, inventory integer not null, sold integer not null default 0, benefits text, active boolean not null default true)`,
-      `create table if not exists orders (id uuid primary key default gen_random_uuid(), razorpay_order_id text unique, razorpay_payment_id text unique, status text not null default 'created', customer_name text not null, email text not null, mobile text not null, gender text, date_of_birth date, city text, amount_paise integer not null, ticket_type_id uuid references ticket_types(id), created_at timestamptz not null default now(), paid_at timestamptz)`,
+      `create table if not exists ticket_types (id uuid primary key default gen_random_uuid(), event_id uuid not null references events(id) on delete cascade, sanity_id text, name text not null, badge text, sort_order integer not null default 99, price_paise integer not null, inventory integer not null, sold integer not null default 0, benefits text, active boolean not null default true)`,
+      `alter table ticket_types add column if not exists sanity_id text`,
+      `alter table ticket_types add column if not exists badge text`,
+      `alter table ticket_types add column if not exists sort_order integer not null default 99`,
+      `create unique index if not exists ticket_types_sanity_id_unique on ticket_types(sanity_id) where sanity_id is not null`,
+      `create table if not exists orders (id uuid primary key default gen_random_uuid(), razorpay_order_id text unique, razorpay_payment_id text unique, status text not null default 'created', customer_name text not null, email text not null, mobile text not null, gender text, date_of_birth date, city text, custom_fields jsonb not null default '{}'::jsonb, event_snapshot jsonb not null default '{}'::jsonb, ticket_snapshot jsonb not null default '{}'::jsonb, amount_paise integer not null, ticket_type_id uuid references ticket_types(id), created_at timestamptz not null default now(), paid_at timestamptz)`,
+      `alter table orders add column if not exists custom_fields jsonb not null default '{}'::jsonb`,
+      `alter table orders add column if not exists event_snapshot jsonb not null default '{}'::jsonb`,
+      `alter table orders add column if not exists ticket_snapshot jsonb not null default '{}'::jsonb`,
       `create table if not exists tickets (id uuid primary key default gen_random_uuid(), order_id uuid not null references orders(id) on delete cascade, ticket_number text unique not null, qr_token text unique not null, checked_in boolean not null default false, checked_in_at timestamptz, pdf_key text, email_status text not null default 'pending', created_at timestamptz not null default now())`,
       `create table if not exists staff_users (id uuid primary key default gen_random_uuid(), email text unique not null, role text not null check (role in ('admin','staff')), active boolean not null default true, created_at timestamptz not null default now())`,
       `alter table staff_users add column if not exists login_id text unique`,
@@ -37,6 +45,119 @@ async function ensureSchema() {
     throw error
   })
   return schemaReady
+}
+
+type CmsTicketType = {
+  _id: string
+  name: string
+  tierCode?: string
+  badge?: string
+  price?: number
+  inventory?: number
+  benefits?: string[]
+  sortOrder?: number
+  active?: boolean
+}
+
+type CmsEvent = {
+  _id: string
+  title?: string
+  editionSubtitle?: string
+  tagline?: string
+  date?: string
+  timeLabel?: string
+  venue?: string
+  neighborhood?: string
+  city?: string
+  address?: string
+  mapsUrl?: string
+  ageRestriction?: string
+  saleStatus?: 'open' | 'coming_soon' | 'sold_out' | 'closed'
+  checkoutForm?: {
+    maxQuantity?: number
+    showCity?: boolean
+    requireCity?: boolean
+    showDob?: boolean
+    requireDob?: boolean
+    minAge?: number
+    showGender?: boolean
+    requireGender?: boolean
+    customFields?: Array<{ key: string; label: string; required?: boolean }>
+  }
+  siteSettings?: {
+    brandName?: string
+    organizerName?: string
+    contactPhone?: string
+    instagramHandle?: string
+  }
+  ticketTypes: CmsTicketType[]
+}
+
+async function syncSanityEventAndTickets(): Promise<{ event: CmsEvent; eventId: string }> {
+  const query = encodeURIComponent(`*[_type == "event" && published == true][0]{
+    _id, title, editionSubtitle, tagline, date, timeLabel, venue, neighborhood, city, address, mapsUrl,
+    ageRestriction, saleStatus, checkoutForm, "slug": slug.current,
+    "siteSettings": *[_type == "siteSettings"][0]{brandName, organizerName, contactPhone, instagramHandle},
+    "ticketTypes": *[_type == "ticketType" && references(^._id)] | order(coalesce(sortOrder, 99) asc, price asc){
+      _id, name, tierCode, badge, price, inventory, benefits, sortOrder, active
+    }
+  }`)
+  const response = await fetch(`${sanityQueryEndpoint}?query=${query}`, { headers: { accept: 'application/json' } })
+  if (!response.ok) throw new Error(`Sanity returned ${response.status}`)
+  const payload = await response.json() as { result?: CmsEvent | null }
+  const event = payload.result
+  if (!event?._id) throw new Error('No published event is available in Sanity')
+
+  const eventName = [event.title, event.editionSubtitle].filter(Boolean).join(' – ') || 'NEW YEAR INFERNO'
+  const venue = [event.venue, event.neighborhood, event.city].filter(Boolean).join(', ') || 'The Mirror Room, Bengaluru'
+  const eventRows = await sql`
+    insert into events (slug,name,date,venue,description,published)
+    values ('new-year-inferno',${eventName},${event.date || '2026-12-31T13:30:00.000Z'},${venue},${event.tagline || ''},true)
+    on conflict (slug) do update set name=excluded.name,date=excluded.date,venue=excluded.venue,description=excluded.description,published=true
+    returning id`
+  const eventId = String(eventRows[0].id)
+  const existingRows = await sql`select id,sanity_id,name from ticket_types where event_id=${eventId}`
+  const mappedIds = new Set<string>()
+
+  for (const ticket of event.ticketTypes || []) {
+    if (!ticket._id || !ticket.name?.trim()) continue
+    const isActive = ticket.active !== false
+    const price = Number(ticket.price)
+    const inventory = Math.max(0, Math.floor(Number(ticket.inventory ?? 0)))
+    if (isActive && (!Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(Math.round(price * 100)))) {
+      throw new Error(`Sanity ticket ${ticket.name} has an invalid price`)
+    }
+    const pricePaise = Number.isFinite(price) && price > 0 ? Math.round(price * 100) : 0
+    const benefits = Array.isArray(ticket.benefits) ? ticket.benefits.map(value => String(value).trim()).filter(Boolean).join(' · ') : ''
+    const existing = existingRows.find((row: any) => row.sanity_id === ticket._id)
+      || existingRows.find((row: any) => !row.sanity_id && String(row.name).trim().toLowerCase() === ticket.name.trim().toLowerCase())
+
+    if (existing) {
+      await sql`
+        update ticket_types
+        set sanity_id=${ticket._id},name=${ticket.name.trim()},badge=${ticket.badge || null},sort_order=${Math.floor(Number(ticket.sortOrder) || 99)},
+          price_paise=${pricePaise},inventory=${inventory},benefits=${benefits},active=${isActive}
+        where id=${existing.id}`
+    } else {
+      await sql`
+        insert into ticket_types (event_id,sanity_id,name,badge,sort_order,price_paise,inventory,benefits,active)
+        values (${eventId},${ticket._id},${ticket.name.trim()},${ticket.badge || null},${Math.floor(Number(ticket.sortOrder) || 99)},${pricePaise},${inventory},${benefits},${isActive})
+        on conflict (sanity_id) where sanity_id is not null do update set
+          name=excluded.name,badge=excluded.badge,sort_order=excluded.sort_order,price_paise=excluded.price_paise,
+          inventory=excluded.inventory,benefits=excluded.benefits,active=excluded.active`
+    }
+    mappedIds.add(ticket._id)
+  }
+
+  for (const row of existingRows) {
+    if (row.sanity_id && !mappedIds.has(String(row.sanity_id))) {
+      await sql`update ticket_types set active=false where id=${row.id}`
+    } else if (!row.sanity_id && !(event.ticketTypes || []).some(ticket => ticket.name?.trim().toLowerCase() === String(row.name).trim().toLowerCase())) {
+      await sql`update ticket_types set active=false where id=${row.id}`
+    }
+  }
+
+  return { event, eventId }
 }
 
 const CORS_HEADERS = {
@@ -100,7 +221,51 @@ type TicketRenderData = {
   mobile?: string
   city?: string
   type: string
+  badge?: string
+  benefits?: string[]
   amount: number
+  event?: TicketEventSnapshot
+}
+
+type TicketEventSnapshot = {
+  title?: string
+  brandName?: string
+  organizerName?: string
+  editionSubtitle?: string
+  tagline?: string
+  date?: string
+  timeLabel?: string
+  venue?: string
+  neighborhood?: string
+  city?: string
+  address?: string
+  ageRestriction?: string
+  contactPhone?: string
+  instagramHandle?: string
+}
+
+function asRecord(value: unknown): Record<string, any> {
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+    } catch {
+      return {}
+    }
+  }
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {}
+}
+
+function ticketDateTime(event: TicketEventSnapshot = {}): string {
+  const date = event.date ? new Date(event.date) : new Date('2026-12-31T19:00:00+05:30')
+  const dateLabel = Number.isNaN(date.getTime())
+    ? '31 December 2026'
+    : new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(date)
+  return `${dateLabel} · ${event.timeLabel || '7:00 PM onwards'}`
+}
+
+function escapeHtml(value: unknown): string {
+  return safePdfText(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
 
 type QrColors = {
@@ -290,6 +455,7 @@ export async function createPdf(ticket: TicketRenderData) {
   const muted = rgb(0.729, 0.663, 0.549)
   const goldHairline = rgb(0.42, 0.32, 0.18)
 
+  const event = ticket.event || {}
   const isVip = /vip/i.test(ticket.type)
 
   // Full page night canvas
@@ -326,21 +492,23 @@ export async function createPdf(ticket: TicketRenderData) {
   }
 
   // Top Header Band
-  page.drawText('SURYA GROUPS PRESENTS', {
+  page.drawText(safePdfText(event.organizerName || 'SURYA GROUPS').toUpperCase() + ' PRESENTS', {
     x: 52,
     y: 772,
     size: 9,
     font: sansBold,
     color: gold,
   })
-  page.drawText('NEW YEAR INFERNO', {
+  const brandTitle = safePdfText(event.brandName || event.title || 'NEW YEAR INFERNO')
+  const brandTitleSize = Math.min(30, 470 / Math.max(1, serifBold.widthOfTextAtSize(brandTitle, 30)) * 30)
+  page.drawText(brandTitle, {
     x: 52,
     y: 734,
-    size: 30,
+    size: brandTitleSize,
     font: serifBold,
     color: lightGold,
   })
-  page.drawText("New Year's Eve 2026  ·  Shine · Dance · Enjoy", {
+  page.drawText(safePdfText([event.editionSubtitle, event.tagline].filter(Boolean).join('  ·  ') || "New Year's Eve 2026  ·  Shine · Dance · Enjoy"), {
     x: 52,
     y: 710,
     size: 13,
@@ -362,7 +530,7 @@ export async function createPdf(ticket: TicketRenderData) {
     borderColor: lightGold,
     borderWidth: 1,
   })
-  const tierLabel = safePdfText(ticket.type).toUpperCase()
+  const tierLabel = safePdfText(ticket.badge || ticket.type).toUpperCase()
   const tierSize = tierLabel.length > 14 ? 9.5 : 11
   const tierWidth = sansBold.widthOfTextAtSize(tierLabel, tierSize)
   page.drawText(tierLabel, {
@@ -397,17 +565,21 @@ export async function createPdf(ticket: TicketRenderData) {
     page.drawText(safePdfText(val), { x, y, size: valSize, font: sansBold, color: cream })
   }
 
-  drawLabelVal('DATE & TIME', 'Thursday, 31 December 2026 · 7:00 PM onwards', 70, 628, 13)
-  drawLabelVal('VENUE', 'The Mirror Room · Indiranagar, Bengaluru', 70, 582, 12.5)
-  drawLabelVal('ENTRY POLICY', '25+ · Valid Photo ID Required', 345, 582, 11)
+  const dateTime = ticketDateTime(event)
+  const venueLine = [event.venue || 'The Mirror Room', event.neighborhood, event.city].filter(Boolean).join(' · ')
+  const entryPolicy = [event.ageRestriction, 'Valid Photo ID Required'].filter(Boolean).join(' · ')
+  drawLabelVal('DATE & TIME', dateTime, 70, 628, dateTime.length > 42 ? 10.5 : 13)
+  drawLabelVal('VENUE', venueLine, 70, 582, venueLine.length > 42 ? 9.5 : 12.5)
+  drawLabelVal('ENTRY POLICY', entryPolicy, 345, 582, entryPolicy.length > 28 ? 8.5 : 11)
 
   // Highlighted Ticket Tier Summary Bar
   page.drawText('OFFICIAL ENTRY PASS', { x: 52, y: 522, size: 9, font: sansBold, color: gold })
   page.drawText(safePdfText(ticket.type), { x: 52, y: 492, size: 22, font: serifBold, color: lightGold })
+  const benefitLine = (ticket.benefits?.length ? ticket.benefits.join(' · ') : isVip
+    ? 'Priority entry · Premium bar access · Dedicated lounge zone'
+    : 'Full dance floor access · Welcome drink included').slice(0, 82)
   page.drawText(
-    isVip
-      ? 'Priority entry · Premium bar access · Dedicated lounge zone'
-      : 'Full dance floor access · Welcome drink included',
+    safePdfText(benefitLine),
     { x: 52, y: 472, size: 10.5, font: sans, color: muted },
   )
 
@@ -500,14 +672,15 @@ export async function createPdf(ticket: TicketRenderData) {
     font: sansBold,
     color: lightGold,
   })
-  page.drawText('Please present this pass (digital or printed) with a valid government photo ID at The Mirror Room.', {
+  const venueName = event.venue || 'The Mirror Room'
+  page.drawText(safePdfText(`Please present this pass (digital or printed) with a valid government photo ID at ${venueName}.`), {
     x: 68,
     y: 84,
     size: 9,
     font: sans,
     color: muted,
   })
-  page.drawText('Need help? +91 88844 44652  ·  Instagram @surya.groups', {
+  page.drawText(safePdfText(`Need help? ${event.contactPhone || '+91 88844 44652'}  ·  Instagram ${event.instagramHandle || '@surya.groups'}`), {
     x: 68,
     y: 70,
     size: 8.5,
@@ -525,18 +698,25 @@ async function sendEmail(
 ) {
   if (!process.env.RESEND_API_KEY) return { ok: false, skipped: true }
   const countLabel = passNumbers.length > 1 ? `${passNumbers.length} × ${safePdfText(ticket.type)}` : safePdfText(ticket.type)
+  const event = ticket.event || {}
+  const brandName = escapeHtml(event.brandName || event.title || 'NEW YEAR INFERNO')
+  const organizerName = escapeHtml(event.organizerName || 'SURYA GROUPS')
+  const editionSubtitle = escapeHtml([event.editionSubtitle, event.tagline].filter(Boolean).join(' · ') || "New Year's Eve 2026 · Shine · Dance · Enjoy")
+  const eventDateTime = escapeHtml(ticketDateTime(event))
+  const venueLine = escapeHtml([event.venue || 'The Mirror Room', event.neighborhood, event.city].filter(Boolean).join(', '))
+  const ageRestriction = escapeHtml(event.ageRestriction || 'Valid photo ID required')
   const html = `
   <div style="background:#0e0805;color:#f4e9d2;padding:36px 24px;font-family:Georgia,serif;">
     <div style="max-width:560px;margin:0 auto;background:#150b07;border:1px solid #d4a55b;padding:32px;">
-      <p style="margin:0 0 8px;font:600 11px/1.4 Arial,sans-serif;letter-spacing:0.24em;color:#d4a55b;text-transform:uppercase;">SURYA GROUPS PRESENTS</p>
-      <h1 style="margin:0 0 6px;font:600 28px/1.15 Georgia,serif;color:#f2d9a1;">NEW YEAR INFERNO</h1>
-      <p style="margin:0 0 24px;font:italic 15px/1.4 Georgia,serif;color:#baa98c;">New Year's Eve 2026 · Shine · Dance · Enjoy</p>
+      <p style="margin:0 0 8px;font:600 11px/1.4 Arial,sans-serif;letter-spacing:0.24em;color:#d4a55b;text-transform:uppercase;">${organizerName} PRESENTS</p>
+      <h1 style="margin:0 0 6px;font:600 28px/1.15 Georgia,serif;color:#f2d9a1;">${brandName}</h1>
+      <p style="margin:0 0 24px;font:italic 15px/1.4 Georgia,serif;color:#baa98c;">${editionSubtitle}</p>
       <hr style="border:0;border-top:1px solid rgba(242,217,161,0.22);margin:0 0 22px;" />
-      <p style="margin:0 0 14px;font:400 15px/1.6 Arial,sans-serif;color:#f4e9d2;">Hi <strong>${safePdfText(ticket.name)}</strong>, your <strong>${countLabel}</strong> pass is confirmed.</p>
+      <p style="margin:0 0 14px;font:400 15px/1.6 Arial,sans-serif;color:#f4e9d2;">Hi <strong>${escapeHtml(ticket.name)}</strong>, your <strong>${escapeHtml(countLabel)}</strong> pass is confirmed.</p>
       <div style="background:#1c0f0a;border:1px solid rgba(242,217,161,0.25);padding:16px 18px;margin:0 0 22px;font-family:Arial,sans-serif;">
         <p style="margin:0 0 6px;font-size:12px;color:#d4a55b;letter-spacing:0.12em;">TICKET NUMBER${passNumbers.length > 1 ? 'S' : ''}</p>
-        <p style="margin:0 0 12px;font-size:18px;font-weight:700;color:#f2d9a1;font-family:monospace;">${passNumbers.join(' · ')}</p>
-        <p style="margin:0;font-size:13px;color:#baa98c;">Thursday, 31 December 2026 · 7:00 PM onwards<br/>The Mirror Room, Indiranagar, Bengaluru · 25+</p>
+        <p style="margin:0 0 12px;font-size:18px;font-weight:700;color:#f2d9a1;font-family:monospace;">${passNumbers.map(escapeHtml).join(' · ')}</p>
+        <p style="margin:0;font-size:13px;color:#baa98c;">${eventDateTime}<br/>${venueLine} · ${ageRestriction}</p>
       </div>
       <p style="margin:0;font:400 13px/1.6 Arial,sans-serif;color:#baa98c;">Your QR-coded luxury PDF pass${passNumbers.length > 1 ? 'es are' : ' is'} attached to this email. Present ${passNumbers.length > 1 ? 'them' : 'it'} at the gate on your phone or printed.</p>
     </div>
@@ -590,13 +770,19 @@ async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | nul
   }
 
   const order = orders[0]
-  const qty = Math.max(1, Math.min(5, Number(order.quantity || 1)))
+  const qty = Math.max(1, Math.min(20, Number(order.quantity || 1)))
   if (order.ticket_type_id) {
     await sql`update ticket_types set sold = sold + ${qty} where id=${order.ticket_type_id}`
   }
-  const types = await sql`select name, price_paise from ticket_types where id=${order.ticket_type_id}`
-  const typeName = types[0]?.name || 'General Access'
-  const unitAmount = Number(types[0]?.price_paise || Math.round(Number(order.amount_paise) / qty))
+  const types = await sql`select name, badge, price_paise, benefits from ticket_types where id=${order.ticket_type_id}`
+  const eventSnapshot = asRecord(order.event_snapshot) as TicketEventSnapshot
+  const ticketSnapshot = asRecord(order.ticket_snapshot)
+  const typeName = String(ticketSnapshot.name || types[0]?.name || 'General Access')
+  const typeBadge = String(ticketSnapshot.badge || types[0]?.badge || '')
+  const benefits = Array.isArray(ticketSnapshot.benefits)
+    ? ticketSnapshot.benefits.map((value: unknown) => String(value))
+    : String(types[0]?.benefits || '').split(' · ').filter(Boolean)
+  const unitAmount = Number(ticketSnapshot.pricePaise || Math.round(Number(order.amount_paise) / qty))
 
   const createdTickets: Array<{ id: string; ticketNumber: string; qrToken: string; downloadUrl: string }> = []
   const pdfAttachments: Array<{ filename: string; content: Uint8Array }> = []
@@ -616,7 +802,10 @@ async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | nul
       mobile: order.mobile,
       city: order.city,
       type: typeName,
+      badge: typeBadge,
+      benefits,
       amount: unitAmount,
+      event: eventSnapshot,
     }
     const pdf = await createPdf(renderData)
     pdfAttachments.push({ filename: `${number}.pdf`, content: pdf })
@@ -637,7 +826,10 @@ async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | nul
       mobile: order.mobile,
       city: order.city,
       type: typeName,
+      badge: typeBadge,
+      benefits,
       amount: unitAmount,
+      event: eventSnapshot,
     },
     pdfAttachments,
     createdTickets.map(t => t.ticketNumber),
@@ -722,6 +914,11 @@ export default async function api(request: Request): Promise<Response> {
 
   if (url.pathname === '/admin/overview' && request.method === 'GET') {
     if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
+    try {
+      await syncSanityEventAndTickets()
+    } catch {
+      return json({ error: 'Sanity ticket data is temporarily unavailable.' }, 503)
+    }
     const [summaryRow] = await sql`
       select
         count(*)::int as total_orders,
@@ -741,7 +938,7 @@ export default async function api(request: Request): Promise<Response> {
     const orders = await sql`
       select
         o.id, o.razorpay_order_id, o.razorpay_payment_id, o.status,
-        o.customer_name, o.email, o.mobile, o.city, o.gender,
+        o.customer_name, o.email, o.mobile, o.city, o.gender, o.custom_fields,
         o.amount_paise, o.created_at, o.paid_at,
         tt.name as ticket_type,
         t.ticket_number, t.qr_token, t.checked_in, t.checked_in_at, t.email_status
@@ -811,6 +1008,11 @@ export default async function api(request: Request): Promise<Response> {
   }
 
   if (url.pathname === '/events' && request.method === 'GET') {
+    try {
+      await syncSanityEventAndTickets()
+    } catch {
+      return json({ error: 'Could not load current event and ticket settings from Sanity' }, 503)
+    }
     return json(
       await sql`
         select e.*, coalesce(json_agg(t order by t.price_paise) filter (where t.id is not null),'[]') as ticket_types
@@ -827,7 +1029,71 @@ export default async function api(request: Request): Promise<Response> {
     if (!input.name || !input.email || !input.mobile) {
       return json({ error: 'Name, email, and mobile are required' }, 400)
     }
-    const qty = Math.max(1, Math.min(5, Number(input.quantity || 1) || 1))
+    let cms: { event: CmsEvent; eventId: string }
+    try {
+      cms = await syncSanityEventAndTickets()
+    } catch {
+      return json({ error: 'Ticket prices are temporarily unavailable. Please try again.' }, 503)
+    }
+    const { event } = cms
+    const saleStatus = event.saleStatus || 'open'
+    if (saleStatus !== 'open') {
+      return json({ error: saleStatus === 'coming_soon' ? 'Ticket sales have not opened yet' : 'Ticket sales are closed' }, 409)
+    }
+
+    const maxQuantity = Math.max(1, Math.min(20, Math.floor(Number(event.checkoutForm?.maxQuantity) || 5)))
+    const requestedQty = Number(input.quantity || 1)
+    if (!Number.isInteger(requestedQty) || requestedQty < 1 || requestedQty > maxQuantity) {
+      return json({ error: `Choose between 1 and ${maxQuantity} tickets` }, 400)
+    }
+    const qty = requestedQty
+    const email = String(input.email).trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: 'Enter a valid email address' }, 400)
+    const form = event.checkoutForm || {}
+    const mobile = String(input.mobile).replace(/\D/g, '')
+    if (mobile.length < 10 || mobile.length > 15) return json({ error: 'Enter a valid mobile number' }, 400)
+    if (form.showCity !== false && form.requireCity !== false && !String(input.city || '').trim()) {
+      return json({ error: 'City is required' }, 400)
+    }
+    if (form.showGender !== false && form.requireGender !== false && !String(input.gender || '').trim()) {
+      return json({ error: 'Gender is required' }, 400)
+    }
+    const dateOfBirth = String(input.dateOfBirth || '').trim()
+    if (form.showDob !== false && form.requireDob !== false && !dateOfBirth) {
+      return json({ error: 'Date of birth is required' }, 400)
+    }
+    if (form.showDob !== false && dateOfBirth) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateOfBirth)
+      if (!match) return json({ error: 'Enter a valid date of birth' }, 400)
+      const [, yearValue, monthValue, dayValue] = match
+      const birthYear = Number(yearValue)
+      const birthMonth = Number(monthValue)
+      const birthDay = Number(dayValue)
+      const birth = new Date(Date.UTC(birthYear, birthMonth - 1, birthDay))
+      if (birth.getUTCFullYear() !== birthYear || birth.getUTCMonth() !== birthMonth - 1 || birth.getUTCDate() !== birthDay) {
+        return json({ error: 'Enter a valid date of birth' }, 400)
+      }
+      const parsedEventDate = new Date(event.date || '2026-12-31T19:00:00+05:30')
+      const eventDate = Number.isNaN(parsedEventDate.getTime()) ? new Date('2026-12-31T19:00:00+05:30') : parsedEventDate
+      const eventDateParts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Kolkata', year: 'numeric', month: 'numeric', day: 'numeric',
+      }).formatToParts(eventDate)
+      const eventYear = Number(eventDateParts.find(part => part.type === 'year')?.value)
+      const eventMonth = Number(eventDateParts.find(part => part.type === 'month')?.value)
+      const eventDay = Number(eventDateParts.find(part => part.type === 'day')?.value)
+      const ageAtEvent = eventYear - birthYear -
+        (eventMonth < birthMonth || (eventMonth === birthMonth && eventDay < birthDay) ? 1 : 0)
+      const minimumAge = Math.max(0, Math.floor(Number(form.minAge) || 0))
+      if (minimumAge && ageAtEvent < minimumAge) return json({ error: `Entry is restricted to guests aged ${minimumAge}+ on event night` }, 400)
+    }
+    const customFields = input.customFields && typeof input.customFields === 'object' && !Array.isArray(input.customFields)
+      ? input.customFields as Record<string, unknown>
+      : {}
+    for (const field of form.customFields || []) {
+      if (field.required && !String(customFields[field.key] || '').trim()) {
+        return json({ error: `${field.label || 'This field'} is required` }, 400)
+      }
+    }
     const type = await sql`
       select * from ticket_types
       where (
@@ -841,7 +1107,33 @@ export default async function api(request: Request): Promise<Response> {
       return json({ error: `${type[0].name} does not have enough passes remaining` }, 409)
     }
 
-    const amount = Number(type[0].price_paise) * qty
+    const unitPrice = Number(type[0].price_paise)
+    const amount = unitPrice * qty
+    if (!Number.isSafeInteger(amount) || amount <= 0) return json({ error: 'Invalid ticket amount' }, 503)
+    const eventSnapshot = {
+      title: event.title,
+      brandName: event.siteSettings?.brandName,
+      organizerName: event.siteSettings?.organizerName,
+      editionSubtitle: event.editionSubtitle,
+      tagline: event.tagline,
+      date: event.date,
+      timeLabel: event.timeLabel,
+      venue: event.venue,
+      neighborhood: event.neighborhood,
+      city: event.city,
+      address: event.address,
+      mapsUrl: event.mapsUrl,
+      ageRestriction: event.ageRestriction,
+      contactPhone: event.siteSettings?.contactPhone,
+      instagramHandle: event.siteSettings?.instagramHandle,
+    }
+    const ticketSnapshot = {
+      sanityId: type[0].sanity_id,
+      name: type[0].name,
+      badge: type[0].badge,
+      pricePaise: unitPrice,
+      benefits: String(type[0].benefits || '').split(' · ').filter(Boolean),
+    }
     const auth = btoa(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`)
     const rp = await fetch('https://api.razorpay.com/v1/orders', {
       method: 'POST',
@@ -851,10 +1143,9 @@ export default async function api(request: Request): Promise<Response> {
         currency: 'INR',
         receipt: `inf-${Date.now()}`,
         notes: {
-          email: input.email,
+          email,
           ticketType: type[0].name,
           quantity: String(qty),
-          ...(input.customFields && typeof input.customFields === 'object' ? input.customFields : {}),
         },
       }),
     })
@@ -863,8 +1154,8 @@ export default async function api(request: Request): Promise<Response> {
 
     const providerOrderId = order.id || order.order_id
     const saved = await sql`
-      insert into orders (razorpay_order_id,status,customer_name,email,mobile,gender,date_of_birth,city,amount_paise,ticket_type_id,quantity)
-      values (${providerOrderId},'created',${input.name},${input.email},${input.mobile},${input.gender || null},${input.dateOfBirth || null},${input.city || ''},${amount},${type[0].id},${qty})
+      insert into orders (razorpay_order_id,status,customer_name,email,mobile,gender,date_of_birth,city,custom_fields,event_snapshot,ticket_snapshot,amount_paise,ticket_type_id,quantity)
+      values (${providerOrderId},'created',${String(input.name).trim()},${email},${mobile},${input.gender || null},${dateOfBirth || null},${String(input.city || '').trim()},${JSON.stringify(customFields)}::jsonb,${JSON.stringify(eventSnapshot)}::jsonb,${JSON.stringify(ticketSnapshot)}::jsonb,${amount},${type[0].id},${qty})
       returning id`
     return json({
       orderId: providerOrderId,
@@ -951,14 +1242,17 @@ export default async function api(request: Request): Promise<Response> {
     const inline = url.searchParams.get('inline') === '1'
     if (!number || !token) return new Response('Missing ticket credentials', { status: 400 })
     const rows = await sql`
-      select t.ticket_number,t.qr_token,o.customer_name,o.email,o.mobile,o.city,o.amount_paise,o.quantity,tt.name as ticket_type,tt.price_paise
+      select t.ticket_number,t.qr_token,o.customer_name,o.email,o.mobile,o.city,o.amount_paise,o.quantity,o.event_snapshot,o.ticket_snapshot,tt.name as ticket_type,tt.badge,tt.benefits
       from tickets t
       join orders o on o.id=t.order_id
       join ticket_types tt on tt.id=o.ticket_type_id
       where t.ticket_number=${number} and t.qr_token=${token} and o.status='paid'
       limit 1`
     if (!rows[0]) return new Response('Ticket not found', { status: 404 })
-    const unitAmount = Number(rows[0].price_paise || rows[0].amount_paise)
+    const eventSnapshot = asRecord(rows[0].event_snapshot) as TicketEventSnapshot
+    const ticketSnapshot = asRecord(rows[0].ticket_snapshot)
+    const quantity = Math.max(1, Number(rows[0].quantity || 1))
+    const unitAmount = Number(ticketSnapshot.pricePaise || Math.round(Number(rows[0].amount_paise) / quantity))
     const pdf = await createPdf({
       number: rows[0].ticket_number,
       qrToken: rows[0].qr_token,
@@ -966,10 +1260,15 @@ export default async function api(request: Request): Promise<Response> {
       email: rows[0].email,
       mobile: rows[0].mobile,
       city: rows[0].city,
-      type: rows[0].ticket_type,
+      type: String(ticketSnapshot.name || rows[0].ticket_type),
+      badge: String(ticketSnapshot.badge || rows[0].badge || ''),
+      benefits: Array.isArray(ticketSnapshot.benefits) ? ticketSnapshot.benefits : String(rows[0].benefits || '').split(' · ').filter(Boolean),
       amount: unitAmount,
+      event: eventSnapshot,
     })
-    return new Response(pdf, {
+    const pdfBody = new ArrayBuffer(pdf.byteLength)
+    new Uint8Array(pdfBody).set(pdf)
+    return new Response(pdfBody, {
       headers: {
         'content-type': 'application/pdf',
         'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${rows[0].ticket_number}.pdf"`,
@@ -983,7 +1282,7 @@ export default async function api(request: Request): Promise<Response> {
     if (!(await authorized(request, ['admin', 'staff']))) return json({ error: 'Unauthorized' }, 401)
     return json(
       await sql`
-        select t.ticket_number,t.qr_token,t.checked_in,t.checked_in_at,o.customer_name,o.email,o.mobile,o.city,o.amount_paise,tt.name as ticket_type
+        select t.ticket_number,t.qr_token,t.checked_in,t.checked_in_at,o.customer_name,o.email,o.mobile,o.city,o.custom_fields,o.amount_paise,tt.name as ticket_type
         from tickets t
         join orders o on o.id=t.order_id
         join ticket_types tt on tt.id=o.ticket_type_id
@@ -1000,7 +1299,7 @@ export default async function api(request: Request): Promise<Response> {
       return json({ error: 'Enter or scan a valid ticket number or QR code' }, 400)
     }
     const rows = await sql`
-      select t.*,o.customer_name,o.email,o.mobile,o.city,o.status as order_status,tt.name as ticket_type
+      select t.*,o.customer_name,o.email,o.mobile,o.city,o.custom_fields,o.status as order_status,tt.name as ticket_type
       from tickets t
       join orders o on o.id=t.order_id
       join ticket_types tt on tt.id=o.ticket_type_id

@@ -109,7 +109,7 @@ export function EditionsPage() {
 
   return (
     <>
-      <PageCurtain />
+      <PageCurtain event={content} />
       <a className="skip-link" href="#inhoud">
         Skip to content
       </a>
@@ -152,7 +152,7 @@ export function EditionsPage() {
           </a>
 
           <div className="edition-next__body">
-            <p className="edition-next__kicker">Next edition</p>
+            <p className="edition-next__kicker">{content?.siteSettings?.editionsNextLabel || 'Next edition'}</p>
             <h2 id="next-title">
               {title}
               <span className="title-dash"> – </span>
@@ -167,7 +167,7 @@ export function EditionsPage() {
               {content?.bentoMood || 'A night of sing-alongs, live piano and ice-cold beer'} · {venue}, {city} · {age}
             </p>
             <a className="button" href="/tickets.html">
-              View tickets
+              {content?.siteSettings?.editionsTicketsLabel || 'View tickets'}
             </a>
           </div>
         </section>

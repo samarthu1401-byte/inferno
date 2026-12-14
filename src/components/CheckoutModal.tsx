@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { API, formatINR } from '../lib/api'
 import type { TicketOption } from '../lib/api'
-import type { SanityCheckoutFormConfig } from '../sanity'
+import type { SanityCheckoutFormConfig, SanityEvent } from '../sanity'
 
 type Customer = {
   name: string
@@ -21,6 +21,7 @@ type IssuedPass = {
 type Props = {
   option: TicketOption
   formConfig?: SanityCheckoutFormConfig
+  event?: SanityEvent | null
   close: () => void
 }
 
@@ -64,10 +65,22 @@ function loadRazorpayScript(): Promise<void> {
   return razorpayPromise
 }
 
-function calcAgeAtEvent(year: number, month: number, day: number): number {
-  const ref = new Date(2026, 11, 31) // Dec 31, 2026
-  let age = ref.getFullYear() - year
-  if (ref.getMonth() + 1 < month || (ref.getMonth() + 1 === month && ref.getDate() < day)) {
+function getEventCalendarDate(value?: string): { year: number; month: number; day: number } {
+  const date = value ? new Date(value) : new Date('2026-12-31T19:00:00+05:30')
+  const safeDate = Number.isNaN(date.getTime()) ? new Date('2026-12-31T19:00:00+05:30') : date
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: 'numeric', day: 'numeric',
+  }).formatToParts(safeDate)
+  return {
+    year: Number(parts.find(part => part.type === 'year')?.value),
+    month: Number(parts.find(part => part.type === 'month')?.value),
+    day: Number(parts.find(part => part.type === 'day')?.value),
+  }
+}
+
+function calcAgeAtEvent(year: number, month: number, day: number, eventDate: { year: number; month: number; day: number }): number {
+  let age = eventDate.year - year
+  if (eventDate.month < month || (eventDate.month === month && eventDate.day < day)) {
     age -= 1
   }
   return age
@@ -87,7 +100,7 @@ function triggerPdfDownload(url: string, filename: string) {
   }
 }
 
-export function CheckoutModal({ option, formConfig, close }: Props) {
+export function CheckoutModal({ option, formConfig, event: eventData, close }: Props) {
   const cfg = formConfig || {}
   const showCity = cfg.showCity !== false
   const requireCity = cfg.requireCity !== false
@@ -96,6 +109,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
   const showGender = cfg.showGender !== false
   const requireGender = cfg.requireGender !== false
   const minAge = typeof cfg.minAge === 'number' && cfg.minAge > 0 ? cfg.minAge : 25
+  const eventDate = getEventCalendarDate(eventData?.date)
   const genderOptions = cfg.genderOptions?.length ? cfg.genderOptions : DEFAULT_GENDERS
   const customFields = cfg.customFields || []
 
@@ -119,15 +133,16 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
   const [message, setMessage] = useState('')
   const [issuedPasses, setIssuedPasses] = useState<IssuedPass[]>([])
   const [lastOrderId, setLastOrderId] = useState('')
+  const [currentUnitPrice, setCurrentUnitPrice] = useState(option.price)
 
   const maxLimit = typeof cfg.maxQuantity === 'number' && cfg.maxQuantity > 0 ? cfg.maxQuantity : 5
   const maxQty =
     typeof option.inventory === 'number' && typeof option.sold === 'number'
       ? Math.max(1, Math.min(maxLimit, option.inventory - option.sold))
       : maxLimit
-  const totalAmount = option.price * quantity
+  const totalAmount = currentUnitPrice * quantity
 
-  const maxBirthYear = 2026 - Math.min(minAge, 18)
+  const maxBirthYear = eventDate.year - Math.min(minAge, 18)
   const years = Array.from({ length: maxBirthYear - 1940 + 1 }, (_, i) => String(maxBirthYear - i))
   const days = Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, '0'))
 
@@ -157,9 +172,8 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
     if (!list.length) return false
     setIssuedPasses(list)
     setStatus('success')
-    setMessage(
-      `Confirmed! Your QR PDF pass${list.length > 1 ? 'es are' : ' is'} ready below and emailed to ${customer.email}.`,
-    )
+    const successLead = cfg.passSuccessPrefix || 'Confirmed! Your QR PDF pass'
+    setMessage(`${successLead}${list.length > 1 ? 'es are' : ' is'} ready below and emailed to ${customer.email}.`)
     triggerPdfDownload(list[0].downloadUrl, `${list[0].ticketNumber}.pdf`)
     return true
   }
@@ -178,7 +192,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
     const cleanPhone = customer.mobile.replace(/\D/g, '')
     if (cleanPhone.length < 10) {
       setStatus('error')
-      setMessage('Please enter a valid 10-digit mobile number.')
+      setMessage(cfg.phoneError || 'Please enter a valid 10-digit mobile number.')
       return
     }
 
@@ -186,7 +200,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
     if (showDob && (requireDob || dobDay || dobMonth || dobYear)) {
       if (!dobDay || !dobMonth || !dobYear) {
         setStatus('error')
-        setMessage('Please select your complete Day, Month, and Year of birth.')
+        setMessage(cfg.dobCompleteError || 'Please select your complete Day, Month, and Year of birth.')
         return
       }
       const y = Number(dobYear)
@@ -194,12 +208,12 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
       const d = Number(dobDay)
       if (!isValidCalendarDate(y, m, d)) {
         setStatus('error')
-        setMessage('Please select a valid calendar date of birth.')
+        setMessage(cfg.dobInvalidError || 'Please select a valid calendar date of birth.')
         return
       }
-      if (calcAgeAtEvent(y, m, d) < minAge) {
+      if (calcAgeAtEvent(y, m, d, eventDate) < minAge) {
         setStatus('error')
-        setMessage(`Entry is restricted to guests aged ${minAge}+ on event night.`)
+        setMessage((cfg.ageError || 'Entry is restricted to guests aged {age}+ on event night.').replace('{age}', String(minAge)))
         return
       }
       dateOfBirth = `${dobYear}-${dobMonth}-${dobDay}`
@@ -207,20 +221,20 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
 
     if (showGender && requireGender && !customer.gender) {
       setStatus('error')
-      setMessage('Please select your gender.')
+      setMessage(cfg.genderError || 'Please select your gender.')
       return
     }
 
     for (const f of customFields) {
       if (f.required && !String(customValues[f.key] || '').trim()) {
         setStatus('error')
-        setMessage(`Please fill in ${f.label}.`)
+        setMessage((cfg.customFieldError || 'Please fill in {field}.').replace('{field}', f.label))
         return
       }
     }
 
     setStatus('busy')
-    setMessage('Creating secure Razorpay checkout…')
+    setMessage(cfg.checkoutStartingLabel || 'Creating secure Razorpay checkout…')
 
     try {
       const [response] = await Promise.all([
@@ -242,6 +256,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Could not create order')
       if (!window.Razorpay) throw new Error('Razorpay checkout script is unavailable')
+      if (Number.isFinite(Number(data.amount)) && quantity > 0) setCurrentUnitPrice(Number(data.amount) / 100 / quantity)
       setLastOrderId(data.orderId)
 
       const rpOptions: Record<string, unknown> = {
@@ -249,7 +264,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
         amount: data.amount,
         currency: data.currency,
         order_id: data.orderId,
-        name: 'NEW YEAR INFERNO',
+        name: eventData?.siteSettings?.brandName || eventData?.title || 'NEW YEAR INFERNO',
         description: `${quantity}× ${option.name}`,
         theme: { color: '#d4a55b' },
         prefill: {
@@ -260,7 +275,9 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
         modal: {
           ondismiss: () => {
             setStatus(prev => (prev === 'busy' ? 'idle' : prev))
-            setMessage(prev => (prev.includes('Creating') ? 'Checkout dismissed. You can retry anytime.' : prev))
+            setMessage(prev => prev === (cfg.checkoutStartingLabel || 'Creating secure Razorpay checkout…')
+              ? cfg.checkoutDismissedLabel || 'Checkout dismissed. You can retry anytime.'
+              : prev)
           },
         },
         handler: async (rpResponse: {
@@ -269,7 +286,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
           razorpay_signature?: string
         }) => {
           setStatus('busy')
-          setMessage('Verifying payment & generating your QR PDF pass…')
+          setMessage(cfg.paymentVerifyingLabel || 'Verifying payment & generating your QR PDF pass…')
 
           try {
             const verifyRes = await fetch(`${API}/orders/verify`, {
@@ -294,21 +311,21 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
             if (await checkOrderStatus(data.orderId)) return
           }
           setStatus('error')
-          setMessage('Payment received! Your PDF is still finalizing—tap Check Pass Status below or check your email.')
+          setMessage(cfg.paymentPendingLabel || 'Payment received! Your PDF is still finalizing—tap Check Pass Status below or check your email.')
         },
       }
 
       new window.Razorpay(rpOptions).open()
     } catch (error) {
       setStatus('error')
-      setMessage(error instanceof Error ? error.message : 'Checkout unavailable')
+      setMessage(error instanceof Error ? error.message : cfg.checkoutUnavailableLabel || 'Checkout unavailable')
     }
   }
 
   return (
     <div className="inf-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
       <form className="inf-checkout" onSubmit={submit}>
-        <button type="button" className="inf-checkout__close" onClick={close} aria-label="Close checkout">
+        <button type="button" className="inf-checkout__close" onClick={close} aria-label={cfg.closeLabel || 'Close checkout'}>
           ×
         </button>
 
@@ -316,7 +333,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
         <h3 id="checkout-title">
           {issuedPasses.length ? (
             <>
-              Pass <em>confirmed.</em>
+              {cfg.confirmedTitle || 'Pass'} <em>{cfg.confirmedAccent || 'confirmed.'}</em>
             </>
           ) : (
             <>
@@ -437,7 +454,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
                       value={dobDay}
                       onChange={e => setDobDay(e.target.value)}
                     >
-                      <option value="">Day</option>
+                      <option value="">{cfg.dayPlaceholder || 'Day'}</option>
                       {days.map(d => (
                         <option key={d} value={d}>
                           {d}
@@ -452,7 +469,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
                       value={dobMonth}
                       onChange={e => setDobMonth(e.target.value)}
                     >
-                      <option value="">Month</option>
+                      <option value="">{cfg.monthPlaceholder || 'Month'}</option>
                       {MONTHS.map(m => (
                         <option key={m.value} value={m.value}>
                           {m.label}
@@ -467,7 +484,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
                       value={dobYear}
                       onChange={e => setDobYear(e.target.value)}
                     >
-                      <option value="">Year</option>
+                      <option value="">{cfg.yearPlaceholder || 'Year'}</option>
                       {years.map(y => (
                         <option key={y} value={y}>
                           {y}
@@ -502,7 +519,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
                 <div className="inf-field" key={field.key}>
                   <label className="inf-label" htmlFor={`inf-custom-${field.key}`}>
                     {field.label}
-                    {!field.required && <small> (optional)</small>}
+                    {!field.required && <small> {cfg.optionalLabel || '(optional)'}</small>}
                   </label>
                   {field.type === 'select' && field.options?.length ? (
                     <div className="inf-pill-group">
@@ -533,9 +550,9 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
 
               <button className="inf-btn-gold" type="submit" disabled={status === 'busy'}>
                 {status === 'busy'
-                  ? 'Processing…'
+                  ? cfg.processingLabel || 'Processing…'
                   : `${cfg.submitButtonLabel || 'Pay'} ${formatINR(totalAmount)} (${quantity} ${
-                      quantity === 1 ? 'Pass' : 'Passes'
+                      quantity === 1 ? cfg.passLabel || 'Pass' : cfg.passesLabel || 'Passes'
                     }) ↗`}
               </button>
 
@@ -570,7 +587,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
                       href={pass.downloadUrl}
                       download={`${pass.ticketNumber}.pdf`}
                     >
-                      <Download size={15} /> Download PDF
+                      <Download size={15} /> {cfg.downloadLabel || 'Download PDF'}
                     </a>
                     <a
                       className="inf-btn-outline"
@@ -588,7 +605,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
             </div>
 
             <button type="button" className="inf-btn-outline" style={{ width: '100%' }} onClick={close}>
-              Done · Back to site
+            {cfg.doneLabel || 'Done · Back to site'}
             </button>
           </div>
         )}
@@ -606,7 +623,7 @@ export function CheckoutModal({ option, formConfig, close }: Props) {
             style={{ width: '100%', marginTop: 10 }}
             onClick={() => void checkOrderStatus(lastOrderId)}
           >
-            Check Pass Status ↻
+            {cfg.checkStatusLabel || 'Check Pass Status'} ↻
           </button>
         )}
       </form>
