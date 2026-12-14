@@ -246,7 +246,11 @@ export function HomePage() {
   const igHandle = content?.instagramHandle || content?.siteSettings?.instagramHandle || '@surya.groups'
   const igUrl = content?.instagramUrl || content?.siteSettings?.instagramUrl || 'https://www.instagram.com/surya.groups/'
   const djLightsOn = content?.djLightsEnabled !== false
-  const heroWords = content?.heroWords?.length === 3 ? content.heroWords : ['Shine.', 'Dance.', 'Enjoy.']
+  const heroWords = [
+    content?.heroTitle || content?.heroWords?.[0] || 'Shine.',
+    content?.heroAccent || content?.heroWords?.[1] || 'Dance.',
+    content?.heroFinalWord || content?.heroWords?.[2] || 'Enjoy.',
+  ]
   const posterUrl = sanityImageUrl(content?.posterImage, 1080) || '/edities/new-year-inferno-2026.webp?v=1796712672'
 
   const evDateObj = content?.date ? new Date(content.date) : new Date('2026-12-31T19:00:00+05:30')
@@ -369,9 +373,9 @@ export function HomePage() {
     content?.ballLabels?.length === 3
       ? content.ballLabels
       : [
-        { word: heroWords[0], tagline: 'All eyes on you.' },
-        { word: heroWords[1], tagline: 'Till the lights come on.' },
-        { word: heroWords[2], tagline: "Like it's your last Friday." },
+        { word: heroWords[0], tagline: 'All eyes on you.', detail: undefined },
+        { word: heroWords[1], tagline: 'Till the lights come on.', detail: undefined },
+        { word: heroWords[2], tagline: "Like it's your last Friday.", detail: undefined },
       ]
   const archivePreviews =
     content?.archivePreviewCards?.length === 3

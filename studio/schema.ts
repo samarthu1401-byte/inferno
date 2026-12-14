@@ -22,7 +22,10 @@ export const event = {
     { name: 'eyebrow', title: 'Eyebrow', type: 'string', group: 'hero' },
     { name: 'tagline', title: 'Tagline', type: 'string', group: 'hero', description: 'e.g. Shine · Dance · Enjoy' },
     { name: 'scrollNote', title: 'Hero Scroll Note', type: 'string', group: 'hero', initialValue: 'Shine · Dance · Enjoy' },
-    { name: 'heroWords', title: 'Hero Display Words (3)', type: 'array', of: [{ type: 'string' }], group: 'hero' },
+    { name: 'heroTitle', title: 'Hero Display Word 1', type: 'string', group: 'hero' },
+    { name: 'heroAccent', title: 'Hero Display Word 2', type: 'string', group: 'hero' },
+    { name: 'heroFinalWord', title: 'Hero Display Word 3', type: 'string', group: 'hero' },
+    { name: 'heroWords', title: 'Legacy Hero Words (fallback)', type: 'array', of: [{ type: 'string' }], group: 'hero', readOnly: true, description: 'Legacy fallback. Edit the three Hero Display Word fields above.' },
     {
       name: 'ballLabels',
       title: '3D Disco Ball Labels (3)',

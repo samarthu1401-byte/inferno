@@ -226,6 +226,9 @@ export type SanityEvent = {
   shortTitle?: string
   preloaderLabel?: string
   eyebrow?: string
+  heroTitle?: string
+  heroAccent?: string
+  heroFinalWord?: string
   tagline?: string
   scrollNote?: string
   heroWords?: string[]
