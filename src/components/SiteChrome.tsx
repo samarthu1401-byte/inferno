@@ -23,11 +23,11 @@ export function PageCurtain({ event }: { event?: SanityEvent | null }) {
         setLifted(true)
         return
       }
-      const delay = Math.max(0, 450 - (performance.now() - start))
+      const delay = Math.max(0, 60 - (performance.now() - start))
       setTimeout(() => setLifted(true), delay)
     }
 
-    const failsafe = setTimeout(lift, 1500)
+    const failsafe = setTimeout(lift, 450)
     let rafId = 0
     const waitForStyles = () => {
       if (getComputedStyle(document.documentElement).getPropertyValue('--page-styled').trim() !== '1') {
@@ -80,27 +80,11 @@ type NavProps = {
 export function SiteNav({ activePage, isTicketsPage = false, event }: NavProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [scrolled, setScrolled] = useState(isTicketsPage)
-  const [ticketsLater, setTicketsLater] = useState(activePage === 'home')
 
   useEffect(() => {
     let updateFrame = 0
     const updateNav = () => {
       setScrolled(isTicketsPage || window.scrollY > 24)
-      const heroTicket = document.querySelector<HTMLElement>('[data-hero-ticket]')
-      if (!heroTicket) {
-        setTicketsLater(false)
-        return
-      }
-      const rect = heroTicket.getBoundingClientRect()
-      if (rect.bottom < 0 || rect.top > window.innerHeight || !rect.width) {
-        setTicketsLater(false)
-        return
-      }
-      let opacity = 1
-      for (let el: HTMLElement | null = heroTicket; el && el !== document.body; el = el.parentElement) {
-        opacity *= +getComputedStyle(el).opacity
-      }
-      setTicketsLater(opacity > 0.35)
     }
 
     const scheduleNavUpdate = () => {
@@ -149,7 +133,7 @@ export function SiteNav({ activePage, isTicketsPage = false, event }: NavProps) 
   const brandName = event?.siteSettings?.brandName || event?.title || 'New Year Inferno'
 
   return (
-    <header className={`site-nav${scrolled ? ' is-scrolled' : ''}${ticketsLater ? ' tickets-later' : ''}`}>
+    <header className={`site-nav${scrolled ? ' is-scrolled' : ''}`}>
       <a className="monogram has-logo" href="/" aria-label={`${brandName} home`}>
         <img src={logoSrc} alt={brandName} width={480} height={338} decoding="async" />
       </a>
@@ -240,9 +224,12 @@ export function SiteFooter({ isHome = false, activePage = 'home', event }: Foote
   const city = event?.city || 'Bengaluru'
   const mapsUrl = event?.mapsUrl || 'https://www.google.com/maps/search/?api=1&query=Indiranagar%2C+Bengaluru'
   const igUrl = event?.instagramUrl || event?.siteSettings?.instagramUrl || 'https://www.instagram.com/surya.groups/'
-  const legal =
+  const rawLegal =
     event?.siteSettings?.legalText ||
-    '© 2026 NEW YEAR INFERNO · DAVANGERE'
+    `© 2026 ${brand} · ${city.toUpperCase()}`
+  const legal = city.toLowerCase() !== 'davangere'
+    ? rawLegal.replace(/\bDAVANGERE\b/gi, city.toUpperCase())
+    : rawLegal
 
   const dateLabel = event?.date
     ? new Date(event.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })

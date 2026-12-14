@@ -53,16 +53,9 @@ const DEFAULT_COLLECTIBLES = [
   },
 ]
 
-const DEFAULT_PARTNERS = [
-  { name: 'Extend Your Hair', logoUrl: '/partners/extend-your-hair-uitgeknipt.webp?v=e9e5e23d', invertOnDark: true, keepTones: false },
-  { name: 'Zoetermeerse Vloerenspecialist — Blok Carpet Shop', logoUrl: '/partners/zoetermeerse-vloerenspecialist.png?v=7060bf65', invertOnDark: false, keepTones: false },
-  { name: 'Francesca Kookt', logoUrl: '/partners/francesca-kookt.png?v=cd248ae2', invertOnDark: false, keepTones: false },
-  { name: 'De Mondverzorger', logoUrl: '/partners/de-mondverzorger.png?v=5d996311', invertOnDark: false, keepTones: false },
-  { name: 'Hardware-Point', logoUrl: '/partners/hardware-point.png?v=1f368169', invertOnDark: false, keepTones: false },
-  { name: 'Schildersbedrijf De Groot', logoUrl: '/partners/schildersbedrijf-de-groot-inkt.png?v=3dbf0508', invertOnDark: false, keepTones: true },
-  { name: 'Le Auto', logoUrl: '/partners/le-auto.png?v=93645f54', invertOnDark: true, keepTones: false },
-  { name: 'Zenzu Massage Clinics', logoUrl: '/partners/zenzu-massage.png?v=f3212df0', invertOnDark: false, keepTones: false },
-]
+const LEGACY_TEMPLATE_PARTNER_RE = /extend-your-hair|zoetermeerse|francesca-kookt|mondverzorger|hardware-point|schildersbedrijf|de-groot|le-auto|zenzu/i
+
+const DEFAULT_PARTNERS: Array<{ name: string; logoUrl: string; invertOnDark: boolean; keepTones: boolean }> = []
 
 export function HomePage() {
   useStylesheet('/assets/main-DpVtrRou.css')
@@ -154,9 +147,24 @@ export function HomePage() {
 
     const readTy = (el: HTMLElement | null): number => {
       if (!el) return 0
-      const inlineTf = el.style.transform || getComputedStyle(el).transform
-      if (!inlineTf || inlineTf === 'none') return 0
-      return Math.abs(new DOMMatrix(inlineTf).m42)
+      const inlineTf = el.style.transform
+      if (inlineTf) {
+        if (inlineTf === 'none') return 0
+        if (!inlineTf.includes('%')) {
+          try {
+            return Math.abs(new DOMMatrix(inlineTf).m42)
+          } catch {
+            // fall through to computed transform
+          }
+        }
+      }
+      const csTf = getComputedStyle(el).transform
+      if (!csTf || csTf === 'none') return 0
+      try {
+        return Math.abs(new DOMMatrix(csTf).m42)
+      } catch {
+        return 0
+      }
     }
 
     const sync = () => {
@@ -311,14 +319,16 @@ export function HomePage() {
     }))
     : DEFAULT_COLLECTIBLES
 
-  const partners = content?.partners?.length
-    ? content.partners.map(p => ({
-      name: p.name,
-      logoUrl: sanityImageUrl(p.logo, 600) || p.logoUrl || '',
-      invertOnDark: Boolean(p.invertOnDark),
-      keepTones: Boolean(p.keepTones),
-    }))
-    : DEFAULT_PARTNERS
+  const partners = (
+    content?.partners?.length
+      ? content.partners.map(p => ({
+        name: p.name,
+        logoUrl: sanityImageUrl(p.logo, 600) || p.logoUrl || '',
+        invertOnDark: Boolean(p.invertOnDark),
+        keepTones: Boolean(p.keepTones),
+      }))
+      : DEFAULT_PARTNERS
+  ).filter(p => !LEGACY_TEMPLATE_PARTNER_RE.test(`${p.name} ${p.logoUrl}`))
 
   const faqItems = content?.faqItems?.length
     ? content.faqItems
@@ -442,21 +452,27 @@ export function HomePage() {
             )}
 
             <div className="hero-content">
-              {content?.eyebrow && <p className="eyebrow">{content.eyebrow}</p>}
               <div className="hero-words" aria-label={heroWords.join(' ')}>
                 <span className="hero-word word-shine">{heroWords[0]}</span>
                 <span className="hero-word word-dance">{heroWords[1]}</span>
                 <span className="hero-word word-enjoy">{heroWords[2]}</span>
               </div>
               <div className="hero-copy">
+                {content?.eyebrow && <p className="eyebrow hero-eyebrow">{content.eyebrow}</p>}
                 <p>
-                  {content?.heroCopy || (
+                  {content?.heroCopy ? (
+                    (() => {
+                      let copy = content.heroCopy.trim().replace(/\bFIRST CHAT\b/gi, 'FIRST NIGHT')
+                      if (/\bALL OF LAST$/i.test(copy)) copy = `${copy} YEAR.`
+                      return copy
+                    })()
+                  ) : (
                     <>
                       ONE STAGE, ONE CROWD, ONE COUNTDOWN.
                       <br />
-                      LET’S MAKE THE FIRST CHAT OF THE NEW YEAR
+                      LET’S MAKE THE FIRST NIGHT OF THE NEW YEAR
                       <br />
-                      LOUDER THAN ALL OF LAST
+                      LOUDER THAN ALL OF LAST YEAR.
                     </>
                   )}
                 </p>
@@ -1006,12 +1022,19 @@ export function HomePage() {
             </div>
             <header className="section-heading">
               <div>
-                <h2 id="memories-title" tabIndex={-1}>
-                  {content?.memoriesTitle || 'You should’ve'}
-                  <br />
-                  {content?.memoriesTitle ? '' : 'been '}
-                  <em>{content?.memoriesAccent || 'there.'}</em>
-                </h2>
+                {(() => {
+                  const title = (content?.memoriesTitle || 'You should’ve').trim()
+                  const accent = (content?.memoriesAccent || 'there.').trim()
+                  const needsBeen = /^you should['’]?ve$/i.test(title) && /^there[.!?]?$/i.test(accent)
+                  return (
+                    <h2 id="memories-title" tabIndex={-1}>
+                      {title}
+                      <br />
+                      {needsBeen ? 'been ' : ''}
+                      <em>{accent}</em>
+                    </h2>
+                  )
+                })()}
               </div>
               <div className="gallery-navigation">
                 <span data-gallery-count aria-live="polite">
@@ -1162,20 +1185,27 @@ export function HomePage() {
                 {content?.partnerCtaLabel || 'Want to become a partner?'}{' '}
               </a>
             </div>
-            <div className="partner-grid">
-              {partners.map((partner, idx) =>
-                partner.logoUrl ? (
-                  <img
-                    key={idx}
-                    className={partner.invertOnDark ? 'invert-logo' : partner.keepTones ? 'keeps-tones' : undefined}
-                    src={partner.logoUrl}
-                    alt={partner.name}
-                    loading="lazy"
-                    decoding="async"
-                  />
-                ) : null,
-              )}
-            </div>
+            {partners.length > 0 ? (
+              <div className="partner-grid">
+                {partners.map((partner, idx) =>
+                  partner.logoUrl ? (
+                    <img
+                      key={idx}
+                      className={partner.invertOnDark ? 'invert-logo' : partner.keepTones ? 'keeps-tones' : undefined}
+                      src={partner.logoUrl}
+                      alt={partner.name}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : null,
+                )}
+              </div>
+            ) : (
+              <div className="partners-open">
+                <span>Presented by {content?.siteSettings?.organizerName || 'Surya Groups'}</span>
+                <span>{city} Edition · Partnerships Open</span>
+              </div>
+            )}
           </div>
         </section>
       </main>

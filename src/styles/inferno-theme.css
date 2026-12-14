@@ -127,14 +127,14 @@ html.is-preloading body {
   display: grid;
   place-items: center;
   background: radial-gradient(ellipse 60% 45% at 50% 48%, #8b5b2533, transparent 70%), #0e0805;
-  transition: transform 0.65s cubic-bezier(0.76, 0, 0.24, 1), visibility 0s;
+  transition: transform 0.4s cubic-bezier(0.76, 0, 0.24, 1), visibility 0s;
 }
 
 .page-curtain.is-lifted {
   transform: translateY(-100%);
   visibility: hidden;
   pointer-events: none;
-  transition: transform 0.85s cubic-bezier(0.76, 0, 0.24, 1), visibility 0s 0.85s;
+  transition: transform 0.45s cubic-bezier(0.76, 0, 0.24, 1), visibility 0s 0.45s;
 }
 
 .page-curtain__inner {
@@ -178,8 +178,45 @@ html.is-preloading body {
 }
 
 /* ---------- New Year Inferno Reference Overrides & DJ Lights ---------- */
+.hero-copy .hero-eyebrow {
+  margin-bottom: 10px;
+  color: #d4a55b;
+  letter-spacing: 0.22em;
+}
+
+@media (min-width: 901px) {
+  .has-scene:not(.reduced-motion) #brand-title,
+  #brand-title {
+    top: clamp(70px, 9.2vh, 98px) !important;
+    bottom: auto !important;
+    height: auto !important;
+    transform: none !important;
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .has-scene:not(.reduced-motion) .hero-content {
+    left: clamp(28px, 3.2vw, 64px) !important;
+    bottom: clamp(18px, 3.4vh, 48px) !important;
+    max-width: min(470px, 36vw) !important;
+  }
+
+  .hero-words {
+    font-size: clamp(38px, 4.3vw, 68px) !important;
+    margin-bottom: 14px !important;
+  }
+
+  .hero-copy p {
+    font-size: 12.5px !important;
+    line-height: 1.55 !important;
+    margin-bottom: 14px !important;
+  }
+}
+
 #brand-title span {
-  font-size: 0.56em;
+  display: inline-block;
+  font-size: 0.48em;
   -webkit-mask-image: none !important;
   mask-image: none !important;
   background-image:
@@ -192,10 +229,25 @@ html.is-preloading body {
   background-clip: text !important;
   color: transparent !important;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 0 18px rgba(246, 196, 104, 0.5)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.55));
-  animation: nyi-shine 3.75s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  filter: drop-shadow(0 0 20px rgba(246, 196, 104, 0.58)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6));
+  animation: nyi-shine 3.75s cubic-bezier(0.45, 0, 0.25, 1) infinite, dj-heartbeat 1.35s cubic-bezier(0.37, 0, 0.63, 1) infinite;
   will-change: transform;
   transform-origin: 50% 60%;
+}
+
+#brand-title::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: min(76vw, 820px);
+  height: 150px;
+  transform: translate(-50%, -50%) scale(0.95);
+  background: radial-gradient(ellipse at center, rgba(255, 46, 166, 0.24) 0%, rgba(240, 191, 104, 0.22) 38%, rgba(0, 214, 255, 0.1) 66%, transparent 76%);
+  pointer-events: none;
+  z-index: -1;
+  will-change: transform, opacity;
+  animation: dj-title-flash 1.15s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 .site-nav .monogram.has-logo {
@@ -233,7 +285,15 @@ html.is-preloading body {
   .hero-ball {
     width: calc(min(72vh, 43vw, 100vh - 240px) * 0.3) !important;
     height: calc(min(72vh, 43vw, 100vh - 240px) * 0.3) !important;
-    top: 60% !important;
+    top: 51% !important;
+  }
+
+  .floor-copy h2 {
+    font-size: clamp(36px, 4.6vw, 72px);
+  }
+
+  .partners {
+    padding-top: clamp(56px, 7vh, 88px);
   }
 }
 
@@ -257,9 +317,7 @@ html.is-preloading body {
   html,
   body,
   #root,
-  main,
-  .opening,
-  .opening-stage {
+  main {
     width: 100% !important;
     max-width: 100vw !important;
     overflow-x: clip !important;
@@ -273,6 +331,7 @@ html.is-preloading body {
 
   #brand-title,
   .has-scene:not(.reduced-motion) #brand-title {
+    top: 82px !important;
     left: 0 !important;
     right: 0 !important;
     width: 100% !important;
@@ -284,13 +343,13 @@ html.is-preloading body {
   }
 
   #brand-title span {
-    font-size: clamp(20px, 6.4vw, 34px) !important;
+    font-size: clamp(23px, 7.1vw, 36px) !important;
     letter-spacing: -0.02em;
   }
 
   .opening-stage .hero-words {
     max-width: calc(100vw - 28px);
-    font-size: clamp(24px, 7vw, 36px) !important;
+    font-size: clamp(25px, 7.2vw, 36px) !important;
     gap: 8px !important;
   }
 
@@ -306,7 +365,15 @@ html.is-preloading body {
 
   .opening-stage .hero-poster {
     right: 14px !important;
+    left: 14px !important;
     bottom: 18px !important;
+    gap: 12px !important;
+    justify-content: space-between !important;
+  }
+
+  .opening-stage .hero-poster__label {
+    max-width: calc(100vw - 142px);
+    text-align: left;
   }
 }
 
@@ -323,30 +390,42 @@ html.is-preloading body {
   }
 }
 
-@keyframes dj-beat {
-  0% {
-    transform: scale(1.028);
-  }
-
-  35%,
+@keyframes dj-heartbeat {
+  0%,
   100% {
     transform: scale(1);
   }
+
+  35% {
+    transform: scale(1.035);
+  }
+
+  65% {
+    transform: scale(1.012);
+  }
 }
 
-@keyframes dj-neon {
-
+@keyframes dj-title-flash {
   0%,
+  56%,
   100% {
-    filter: drop-shadow(0 0 14px rgba(255, 214, 130, 0.65)) drop-shadow(0 0 40px rgba(255, 46, 170, 0.55)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6));
+    opacity: 0.22;
+    transform: translate(-50%, -50%) scale(0.94);
   }
 
-  33% {
-    filter: drop-shadow(0 0 14px rgba(255, 214, 130, 0.65)) drop-shadow(0 0 40px rgba(140, 70, 255, 0.6)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6));
+  12% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(1.08);
   }
 
-  66% {
-    filter: drop-shadow(0 0 14px rgba(255, 214, 130, 0.65)) drop-shadow(0 0 40px rgba(0, 214, 255, 0.55)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6));
+  24% {
+    opacity: 0.35;
+    transform: translate(-50%, -50%) scale(0.98);
+  }
+
+  36% {
+    opacity: 0.68;
+    transform: translate(-50%, -50%) scale(1.04);
   }
 }
 
@@ -498,6 +577,8 @@ html.is-preloading body {
 @media (prefers-reduced-motion: reduce) {
 
   .dj-lights *,
+  #brand-title span,
+  #brand-title::after,
   .hero-actions .button,
   .preloader,
   .page-curtain,
@@ -517,6 +598,7 @@ html.is-preloading body {
 
 html.reduced-motion .dj-lights *,
 html.reduced-motion #brand-title span,
+html.reduced-motion #brand-title::after,
 html.reduced-motion .hero-actions .button {
   animation: none !important;
 }
@@ -1463,10 +1545,43 @@ button.shop__row:disabled {
   border-bottom: 0;
 }
 
-/* Keep the primary navigation in view as visitors move through the long homepage. */
-.site-nav {
+.partners-open {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  align-items: center;
+  margin-top: 22px;
+  font: 500 12px/1.4 'Host Grotesk', sans-serif;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(27, 16, 8, 0.72);
+}
+
+.partners-open span {
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(27, 16, 8, 0.18);
+  background: rgba(27, 16, 8, 0.04);
+}
+
+/* Keep Bento tilt & cartridge responsive without CSS transform transitions fighting per-frame RAF tilt. */
+.bento .collectible-tilt,
+.bento .edition-cartridge {
+  transition: filter 0.2s ease !important;
+}
+
+/* Keep the primary navigation rock-solid at the top on both desktop and mobile without inflow JS scroll jitter. */
+.site-nav,
+html.inflow .site-nav {
   position: fixed !important;
   top: 12px !important;
+  translate: none !important;
+}
+
+.site-nav.is-scrolled::before,
+html.inflow .site-nav.is-scrolled::before {
+  top: -20px !important;
+  height: calc(100% + 44px) !important;
 }
 
 @media (max-width: 920px) {

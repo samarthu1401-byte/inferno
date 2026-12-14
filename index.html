@@ -14,6 +14,19 @@
       href="https://fonts.googleapis.com/css2?family=Playfair+Display+SC:ital,wght@0,700;1,700&family=Playfair+Display:ital,wght@0,400;0,500;0,600;1,400&family=Pinyon+Script&family=Host+Grotesk:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
+    <style>
+      html,body{margin:0;background:#0e0805;color:#f4e9d2}
+      .preloader{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:#0e0805;color:#f4e9d2;transition:transform .7s cubic-bezier(.76,0,.24,1),visibility 0s .7s;animation:preloader-failsafe 0s 14s forwards}
+      .preloader__inner{position:relative;display:grid;justify-items:center;gap:22px}
+      .preloader__mark{font:600 15px/1 'Playfair Display SC',Georgia,serif;letter-spacing:.32em;color:#d4a55b;padding-left:.32em}
+      .preloader__count{display:flex;align-items:flex-start;font:400 clamp(84px,14vw,168px)/.9 'Playfair Display',Georgia,serif;letter-spacing:-.05em;min-width:3ch;justify-content:center}
+      .preloader__line{width:min(260px,60vw);height:1px;background:#f2d9a126;overflow:hidden}
+      .preloader__label{font:400 11px/1.6 'Host Grotesk',system-ui,sans-serif;letter-spacing:.2em;text-transform:uppercase;color:#baa98c}
+      .preloader__count,.preloader__line,.preloader__label{opacity:0;transition:opacity .4s}
+      .preloader.is-counting .preloader__count,.preloader.is-counting .preloader__line,.preloader.is-counting .preloader__label{opacity:1}
+      .preloader.is-done{transform:translateY(-100%);visibility:hidden;pointer-events:none}
+      @keyframes preloader-failsafe{to{visibility:hidden;opacity:0;pointer-events:none}}
+    </style>
   </head>
   <body>
     <div id="root"></div>
