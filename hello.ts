@@ -103,6 +103,174 @@ type TicketRenderData = {
   amount: number
 }
 
+type QrColors = {
+  night: ReturnType<typeof rgb>
+  bronze: ReturnType<typeof rgb>
+  gold: ReturnType<typeof rgb>
+  lightGold: ReturnType<typeof rgb>
+  cream: ReturnType<typeof rgb>
+}
+
+function drawCreativeQr(
+  page: any,
+  payload: string,
+  boxX: number,
+  boxY: number,
+  boxSize: number,
+  serifBold: any,
+  colors: QrColors,
+) {
+  const { night, bronze, gold, lightGold, cream } = colors
+  const qr = QRCode.create(payload, { errorCorrectionLevel: 'H' })
+  const count = qr.modules.size
+  const data = qr.modules.data
+  const quiet = 2.4
+  const pad = 12
+  const innerSize = boxSize - pad * 2
+  const mod = innerSize / (count + quiet * 2)
+  const originX = boxX + pad + quiet * mod
+  const originY = boxY + boxSize - pad - quiet * mod // top-down origin in PDF coords
+
+  // Decorative subtle gold corner brackets inside cream card
+  const brLen = 14
+  const brOff = 7
+  const corners = [
+    [boxX + brOff, boxY + brOff, 1, 1],
+    [boxX + boxSize - brOff, boxY + brOff, -1, 1],
+    [boxX + brOff, boxY + boxSize - brOff, 1, -1],
+    [boxX + boxSize - brOff, boxY + boxSize - brOff, -1, -1],
+  ]
+  for (const [cx, cy, sx, sy] of corners) {
+    page.drawLine({ start: { x: cx, y: cy }, end: { x: cx + brLen * sx, y: cy }, thickness: 1.2, color: gold })
+    page.drawLine({ start: { x: cx, y: cy }, end: { x: cx, y: cy + brLen * sy }, thickness: 1.2, color: gold })
+  }
+
+  const isDark = (r: number, c: number) => {
+    if (r < 0 || c < 0 || r >= count || c >= count) return false
+    return Boolean(data[r * count + c])
+  }
+
+  const inFinder = (r: number, c: number) =>
+    (r < 7 && c < 7) || (r < 7 && c >= count - 7) || (r >= count - 7 && c < 7)
+
+  const centerMod = (count - 1) / 2
+  const badgeRadiusMods = Math.min(2.15, count * 0.072)
+  const inCenterBadge = (r: number, c: number) =>
+    Math.hypot(r - centerMod, c - centerMod) <= badgeRadiusMods + 0.35
+
+  // Data modules: organic connected espresso dots & subtle deep-roast accents (high contrast for reliable scanning)
+  const dotR = mod * 0.48
+  for (let r = 0; r < count; r++) {
+    for (let c = 0; c < count; c++) {
+      if (inFinder(r, c) || inCenterBadge(r, c) || !isDark(r, c)) continue
+      const cx = originX + (c + 0.5) * mod
+      const cy = originY - (r + 0.5) * mod
+      const edgeAccent = ((r * 7 + c * 13) % 11 === 0) && (r < 6 || r > count - 7 || c < 6 || c > count - 7)
+      const moduleColor = edgeAccent ? bronze : night
+
+      page.drawCircle({ x: cx, y: cy, size: dotR, color: moduleColor })
+
+      // Organic bridge between adjacent active neighbors while keeping rounded silhouette
+      if (isDark(r, c + 1) && !inFinder(r, c + 1) && !inCenterBadge(r, c + 1)) {
+        page.drawRectangle({
+          x: cx,
+          y: cy - dotR * 0.92,
+          width: mod,
+          height: dotR * 1.84,
+          color: moduleColor,
+        })
+      }
+      if (isDark(r + 1, c) && !inFinder(r + 1, c) && !inCenterBadge(r + 1, c)) {
+        page.drawRectangle({
+          x: cx - dotR * 0.92,
+          y: cy - mod,
+          width: dotR * 1.84,
+          height: mod,
+          color: moduleColor,
+        })
+      }
+    }
+  }
+
+  // Sculpted corner Finder Eyes preserving exact 1:1:3:1:1 monochrome ratio for fast scanning
+  const drawFinderEye = (startRow: number, startCol: number) => {
+    const eyeLeft = originX + startCol * mod
+    const eyeBottom = originY - (startRow + 7) * mod
+    const eyeSize = 7 * mod
+    const midX = eyeLeft + eyeSize / 2
+    const midY = eyeBottom + eyeSize / 2
+
+    // Outer 7x7 dark frame
+    page.drawRectangle({
+      x: eyeLeft,
+      y: eyeBottom,
+      width: eyeSize,
+      height: eyeSize,
+      color: night,
+    })
+    // Subtle corner-chamfer accent dots in gold at outer edge without touching 1:1:3:1:1 center lines
+    for (const [dx, dy] of [
+      [0, 0],
+      [eyeSize, 0],
+      [0, eyeSize],
+      [eyeSize, eyeSize],
+    ]) {
+      page.drawCircle({ x: eyeLeft + dx, y: eyeBottom + dy, size: mod * 0.22, color: gold })
+    }
+    // Inner cream moat (5x5)
+    page.drawRectangle({
+      x: eyeLeft + mod,
+      y: eyeBottom + mod,
+      width: 5 * mod,
+      height: 5 * mod,
+      color: cream,
+    })
+    // Inner 3x3 eye core + subtle inscribed gold ring inside core (safe from edge ratio detection)
+    page.drawRectangle({
+      x: eyeLeft + mod * 2,
+      y: eyeBottom + mod * 2,
+      width: 3 * mod,
+      height: 3 * mod,
+      color: night,
+    })
+    page.drawCircle({
+      x: midX,
+      y: midY,
+      size: 1.45 * mod,
+      color: night,
+    })
+    page.drawCircle({
+      x: midX,
+      y: midY,
+      size: 0.45 * mod,
+      color: gold,
+      opacity: 0.35,
+    })
+  }
+
+  drawFinderEye(0, 0)
+  drawFinderEye(0, count - 7)
+  drawFinderEye(count - 7, 0)
+
+  // Center Inferno Crest Medallion inside Level-H error-correction zone
+  const badgeCx = originX + (count * mod) / 2
+  const badgeCy = originY - (count * mod) / 2
+  const badgePx = badgeRadiusMods * mod
+  page.drawCircle({ x: badgeCx, y: badgeCy, size: badgePx + 2.2, color: cream })
+  page.drawCircle({ x: badgeCx, y: badgeCy, size: badgePx, color: night, borderColor: gold, borderWidth: 1.25 })
+  page.drawCircle({ x: badgeCx, y: badgeCy, size: badgePx - 2.6, borderColor: lightGold, borderWidth: 0.4 })
+
+  const crestTop = 'NYI'
+  const crestW = serifBold.widthOfTextAtSize(crestTop, 7.5)
+  page.drawText(crestTop, {
+    x: badgeCx - crestW / 2,
+    y: badgeCy - 2.4,
+    size: 7.5,
+    font: serifBold,
+    color: lightGold,
+  })
+}
+
 export async function createPdf(ticket: TicketRenderData) {
   const pdf = await PDFDocument.create()
   const page = pdf.addPage([595, 842])
@@ -288,17 +456,13 @@ export async function createPdf(ticket: TicketRenderData) {
   })
 
   const qrPayload = ticket.qrToken || ticket.number
-  const qrDataUrl = await QRCode.toDataURL(qrPayload, {
-    margin: 1,
-    width: 360,
-    errorCorrectionLevel: 'H',
-    color: {
-      dark: '#0e0805',
-      light: '#f4e9d2',
-    },
+  drawCreativeQr(page, qrPayload, qrBoxX, qrBoxY, qrBoxSize, serifBold, {
+    night,
+    bronze: rgb(0.24, 0.14, 0.06),
+    gold,
+    lightGold,
+    cream,
   })
-  const qrImage = await pdf.embedPng(Buffer.from(qrDataUrl.split(',')[1], 'base64'))
-  page.drawImage(qrImage, { x: qrBoxX + 12, y: qrBoxY + 12, width: qrBoxSize - 24, height: qrBoxSize - 24 })
 
   const scanLabel = 'SCAN QR AT GATE ENTRY'
   const scanW = sansBold.widthOfTextAtSize(scanLabel, 9)

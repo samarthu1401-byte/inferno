@@ -1,0 +1,276 @@
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { PageCurtain, SiteFooter, SiteNav } from '../components/SiteChrome'
+import { API } from '../lib/api'
+import { useBodyClass, useModuleScript, useStylesheet } from '../lib/useStylesheet'
+import { loadSanityEvent } from '../sanity'
+import type { SanityEvent } from '../sanity'
+
+export function ContactPage() {
+  useStylesheet('/assets/contact-DhOsbCI6.css')
+  useBodyClass('detail-page')
+  useModuleScript('/assets/events-DW9NRTjC.js?v=1796712672')
+
+  const [content, setContent] = useState<SanityEvent | null>(null)
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [subject, setSubject] = useState(() => {
+    const q = new URLSearchParams(window.location.search).get('onderwerp')
+    return q && ['algemeen', 'tickets', 'vip', 'partner', 'pers'].includes(q) ? q : 'algemeen'
+  })
+  const [message, setMessage] = useState('')
+  const [website, setWebsite] = useState('')
+  const [status, setStatus] = useState('')
+  const [sending, setSending] = useState(false)
+  const [draft, setDraft] = useState('')
+
+  useEffect(() => {
+    loadSanityEvent().then(setContent).catch(() => undefined)
+  }, [])
+
+  const settings = content?.siteSettings
+  const subjectOptions = settings?.contactSubjects?.length
+    ? settings.contactSubjects
+    : [
+        { value: 'algemeen', label: 'A general question' },
+        { value: 'tickets', label: 'Tickets & the next edition' },
+        { value: 'vip', label: 'A VIP table' },
+        { value: 'partner', label: 'Becoming a partner' },
+        { value: 'pers', label: 'Press & media' },
+      ]
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!name.trim() || message.trim().length < 5) {
+      setStatus('Please enter your name and a message of at least 5 characters.')
+      return
+    }
+    setSending(true)
+    setStatus('Sending…')
+    setDraft('')
+
+    try {
+      const res = await fetch(`${API}/contact`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name, email, subject, message, website }),
+      })
+      if (res.ok) {
+        setName('')
+        setEmail('')
+        setMessage('')
+        setStatus(settings?.contactSuccessMessage || 'Sent! Thank you — we’ll reply as soon as possible.')
+      } else {
+        throw new Error('Could not send right now')
+      }
+    } catch {
+      const formatted = `Hello NEW YEAR INFERNO,\n\n${message.trim()}\n\nRegards,\n${name.trim()}${
+        email.trim() ? `\n${email.trim()}` : ''
+      }\nSubject: ${subject}`
+      setDraft(formatted)
+      setStatus('Direct send unavailable right now. Copy your message below and send it on Instagram DM or call us.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const igHandle = content?.instagramHandle || content?.siteSettings?.instagramHandle || '@surya.groups'
+  const igUrl = content?.instagramUrl || content?.siteSettings?.instagramUrl || 'https://www.instagram.com/surya.groups/'
+  const phone = content?.siteSettings?.contactPhone || '+91 88844 44652'
+  const telHref = `tel:${phone.replace(/[^+\d]/g, '')}`
+  const venue = content?.venue || 'The Mirror Room'
+  const neighborhood = content?.neighborhood || 'Indiranagar'
+  const city = content?.city || 'Bengaluru'
+  const mapsUrl = content?.mapsUrl || 'https://www.google.com/maps/search/?api=1&query=Indiranagar%2C+Bengaluru'
+
+  return (
+    <>
+      <PageCurtain />
+      <a className="skip-link" href="#inhoud">
+        Skip to content
+      </a>
+      <div className="ambience" aria-hidden="true" />
+      <SiteNav activePage="contact" event={content} />
+
+      <main id="inhoud" className="detail-main section-width">
+        <header className="detail-hero">
+          <h1>
+            {content?.siteSettings?.contactTitle || 'Say'}{' '}
+            <em>{content?.siteSettings?.contactAccent || 'hello.'}</em>
+          </h1>
+          <p>
+            {content?.siteSettings?.contactSubtitle || (
+              <>
+                A question about the night? A good idea?
+                <br />
+                Or want to make the next Friday happen together?
+              </>
+            )}
+          </p>
+        </header>
+
+        <div className="contact-layout">
+          <section className="contact-compose" id="bericht" aria-labelledby="compose-title">
+            <h2 id="compose-title">{content?.siteSettings?.contactFormTitle || 'What’s on your mind?'}</h2>
+            <p className="contact-explanation">
+              {content?.siteSettings?.contactFormIntro ||
+                'Send your message here. It reaches NEW YEAR INFERNO and we’ll reply as soon as possible.'}
+            </p>
+            <form onSubmit={submit}>
+              <div className="contact-trap" aria-hidden="true">
+                <label>
+                  Leave this field empty
+                  <input name="website" tabIndex={-1} autoComplete="off" value={website} onChange={e => setWebsite(e.target.value)} />
+                </label>
+              </div>
+
+              <div className="contact-fields">
+                <label>
+                  {settings?.contactNameLabel || 'Your name'}
+                  <input
+                    name="name"
+                    autoComplete="name"
+                    required
+                    maxLength={100}
+                    placeholder={settings?.contactNamePlaceholder || 'What should we call you?'}
+                    value={name}
+                    onChange={e => setName(e.target.value)}
+                  />
+                </label>
+                <label>
+                  {settings?.contactEmailLabel || 'Your email'}{' '}
+                  <span>{settings?.contactEmailOptionalTag || '(optional)'}</span>
+                  <input
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    maxLength={200}
+                    placeholder={settings?.contactEmailPlaceholder || 'If you’d like us to reach you by email'}
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <label>
+                {settings?.contactSubjectLabel || 'What is it about?'}
+                <select name="subject" value={subject} onChange={e => setSubject(e.target.value)}>
+                  {subjectOptions.map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label>
+                {settings?.contactMessageLabel || 'Your message'}
+                <textarea
+                  name="message"
+                  required
+                  rows={5}
+                  minLength={5}
+                  maxLength={4000}
+                  placeholder={settings?.contactMessagePlaceholder || 'Tell us…'}
+                  value={message}
+                  onChange={e => setMessage(e.target.value)}
+                />
+              </label>
+
+              <div className="contact-submit">
+                <button className="button" type="submit" disabled={sending}>
+                  {sending ? 'Sending…' : `${settings?.contactSubmitLabel || 'Send'} `}
+                </button>
+                <a className="text-link" href={igUrl} target="_blank" rel="noopener">
+                  {settings?.contactInstagramLabel || 'Open Instagram'}{' '}
+                </a>
+              </div>
+
+              {status && (
+                <p role="status" className="contact-status">
+                  {status}
+                </p>
+              )}
+
+              {draft && (
+                <div>
+                  <label>
+                    Copy your message below
+                    <textarea readOnly rows={7} value={draft} />
+                  </label>
+                </div>
+              )}
+            </form>
+          </section>
+
+          <aside className="contact-aside">
+            <section>
+              <div className="contact-profile">
+                <img src="/bento/surya-groups-avatar.webp" alt="" width={48} height={48} loading="lazy" decoding="async" />
+                <h2>{igHandle}</h2>
+              </div>
+              <p className="instagram-stats">
+                <span>
+                  <strong>59</strong> posts
+                </span>
+                <span>
+                  <strong>827</strong> followers
+                </span>
+                <span>
+                  <strong>709</strong> following
+                </span>
+              </p>
+              <p>For questions about tickets, the next edition or a night you still remember.</p>
+              <a className="text-link" href={igUrl} target="_blank" rel="noopener">
+                Send us a DM{' '}
+              </a>
+            </section>
+
+            <section>
+              <h2>Call us</h2>
+              <p className="contact-address">
+                <a href={telHref}>{phone}</a>
+              </p>
+              <p>For tickets, VIP entry or anything about the night.</p>
+              <a className="text-link" href={telHref}>
+                Call 88844 44652{' '}
+              </a>
+            </section>
+
+            <section>
+              <h2>{venue}</h2>
+              <p className="contact-address">
+                {neighborhood}, {city}
+              </p>
+              <p>Our home base. Venue and times can vary per edition.</p>
+              <a className="text-link" href={mapsUrl} target="_blank" rel="noopener">
+                Get directions{' '}
+              </a>
+            </section>
+
+            <section className="contact-partner">
+              <h2>Become a partner.</h2>
+              <p>
+                {content?.siteSettings?.partnerPitch ||
+                  'NEW YEAR INFERNO is made possible by local businesses. Tell us about your business and your idea.'}
+              </p>
+              <a
+                className="text-link"
+                href="/contact.html?onderwerp=partner#bericht"
+                onClick={e => {
+                  e.preventDefault()
+                  setSubject('partner')
+                  document.getElementById('bericht')?.scrollIntoView({ behavior: 'smooth' })
+                }}
+              >
+                Tell us{' '}
+              </a>
+            </section>
+          </aside>
+        </div>
+      </main>
+
+      <SiteFooter activePage="contact" event={content} />
+    </>
+  )
+}
