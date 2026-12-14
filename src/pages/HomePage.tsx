@@ -243,6 +243,7 @@ export function HomePage() {
   const siteCopy = content?.siteSettings
   const timeLabel = content?.timeLabel || '7:00 PM onwards'
   const mapsUrl = content?.mapsUrl || 'https://www.google.com/maps/search/?api=1&query=Indiranagar%2C+Bengaluru'
+  const locationImageUrl = sanityImageUrl(content?.locationImage, 1200) || content?.locationImageUrl
   const igHandle = content?.instagramHandle || content?.siteSettings?.instagramHandle || '@surya.groups'
   const igUrl = content?.instagramUrl || content?.siteSettings?.instagramUrl || 'https://www.instagram.com/surya.groups/'
   const djLightsOn = content?.djLightsEnabled !== false
@@ -896,6 +897,15 @@ export function HomePage() {
                   </a>
                 </div>
                 <div className="location-map">
+                  {locationImageUrl && (
+                    <img
+                      src={locationImageUrl}
+                      alt={content?.locationImageAlt || `${venue} in ${city}`}
+                      loading="lazy"
+                      decoding="async"
+                      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.58 }}
+                    />
+                  )}
                   <div className="location-tiles" aria-hidden="true" />
                   <a
                     className="location-marker"
@@ -1085,9 +1095,27 @@ export function HomePage() {
                 <div>
                   <dt>{content?.practicalHomeLabel || 'Our home base'}</dt>
                   <dd>
-                    {venue}, {city}
+                    {content?.practicalHomeValue || `${venue}, ${city}`}
                   </dd>
                 </div>
+                {content?.address && (
+                  <div>
+                    <dt>{content?.practicalAddressLabel || 'Address'}</dt>
+                    <dd>{content.address}</dd>
+                  </div>
+                )}
+                {content?.timeLabel && (
+                  <div>
+                    <dt>{content?.practicalTimeLabel || 'Doors / time'}</dt>
+                    <dd>{content.timeLabel}</dd>
+                  </div>
+                )}
+                {content?.dressCode && (
+                  <div>
+                    <dt>{content?.practicalDressCodeLabel || 'Dress code'}</dt>
+                    <dd>{content.dressCode}</dd>
+                  </div>
+                )}
                 <div>
                   <dt>{content?.practicalNightLabel || 'The night'}</dt>
                   <dd>

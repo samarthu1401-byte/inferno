@@ -261,6 +261,9 @@ export type SanityEvent = {
   city?: string
   address?: string
   mapsUrl?: string
+  locationImage?: unknown
+  locationImageUrl?: string
+  locationImageAlt?: string
   ageRestriction?: string
   dressCode?: string
   storyTitle?: string
@@ -320,6 +323,10 @@ export type SanityEvent = {
   practicalHeading?: string
   practicalAccent?: string
   practicalHomeLabel?: string
+  practicalHomeValue?: string
+  practicalAddressLabel?: string
+  practicalTimeLabel?: string
+  practicalDressCodeLabel?: string
   practicalNightLabel?: string
   practicalNightValue?: string
   practicalNote?: string
