@@ -104,7 +104,7 @@ export function TicketsPage() {
     <>
       <PageCurtain event={content} />
       <a className="skip-link" href="#inhoud">
-        Skip to content
+        {content?.siteSettings?.skipLinkLabel || 'Skip to content'}
       </a>
       <div className="ambience" aria-hidden="true" />
       <div className="ticket-wall" aria-hidden="true" />

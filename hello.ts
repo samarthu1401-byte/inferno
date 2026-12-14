@@ -1,11 +1,30 @@
 import { neon } from '@neondatabase/serverless'
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
 import QRCode from 'qrcode'
+import nodemailer from 'nodemailer'
 import { createHmac, randomUUID, timingSafeEqual, scryptSync, randomBytes } from 'node:crypto'
 
 const sql = neon(process.env.DATABASE_URL!)
 const sanityQueryEndpoint = 'https://v8a53peq.api.sanity.io/v2025-01-01/data/query/production'
 let schemaReady: Promise<void> | undefined
+
+const smtpUser = process.env.SMTP_USER || ''
+const smtpPassword = process.env.SMTP_APP_PASSWORD || ''
+const smtpTransport = smtpUser && smtpPassword
+  ? nodemailer.createTransport({
+      host: process.env.SMTP_HOST || 'smtp.gmail.com',
+      port: Number(process.env.SMTP_PORT || 465),
+      secure: Number(process.env.SMTP_PORT || 465) === 465,
+      auth: { user: smtpUser, pass: smtpPassword.replace(/\s+/g, '') },
+      connectionTimeout: 15_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
+    })
+  : null
+
+function emailFrom() {
+  return process.env.SMTP_FROM || smtpUser
+}
 
 async function ensureSchema() {
   if (schemaReady) return schemaReady
@@ -70,6 +89,8 @@ type CmsEvent = {
   neighborhood?: string
   city?: string
   address?: string
+  posterUrl?: string
+  posterAssetUrl?: string
   mapsUrl?: string
   ageRestriction?: string
   saleStatus?: 'open' | 'coming_soon' | 'sold_out' | 'closed'
@@ -94,8 +115,9 @@ type CmsEvent = {
 }
 
 async function syncSanityEventAndTickets(): Promise<{ event: CmsEvent; eventId: string }> {
-  const query = encodeURIComponent(`*[_type == "event" && published == true][0]{
-    _id, title, editionSubtitle, tagline, date, timeLabel, venue, neighborhood, city, address, mapsUrl,
+  const query = encodeURIComponent(`*[_type == "event" && published == true && !(_id in path("drafts.**"))][0]{
+    _id, title, editionSubtitle, tagline, date, timeLabel, venue, neighborhood, city, address, posterUrl,
+    "posterAssetUrl": posterImage.asset->url, mapsUrl,
     ageRestriction, saleStatus, checkoutForm, "slug": slug.current,
     "siteSettings": *[_type == "siteSettings"][0]{brandName, organizerName, contactPhone, instagramHandle},
     "ticketTypes": *[_type == "ticketType" && references(^._id)] | order(coalesce(sortOrder, 99) asc, price asc){
@@ -239,6 +261,7 @@ type TicketEventSnapshot = {
   neighborhood?: string
   city?: string
   address?: string
+  posterUrl?: string
   ageRestriction?: string
   contactPhone?: string
   instagramHandle?: string
@@ -696,7 +719,7 @@ async function sendEmail(
   pdfs: Array<{ filename: string; content: Uint8Array }>,
   passNumbers: string[],
 ) {
-  if (!process.env.RESEND_API_KEY) return { ok: false, skipped: true }
+  if (!smtpTransport || !emailFrom()) return { ok: false, skipped: true }
   const countLabel = passNumbers.length > 1 ? `${passNumbers.length} × ${safePdfText(ticket.type)}` : safePdfText(ticket.type)
   const event = ticket.event || {}
   const brandName = escapeHtml(event.brandName || event.title || 'NEW YEAR INFERNO')
@@ -708,6 +731,7 @@ async function sendEmail(
   const html = `
   <div style="background:#0e0805;color:#f4e9d2;padding:36px 24px;font-family:Georgia,serif;">
     <div style="max-width:560px;margin:0 auto;background:#150b07;border:1px solid #d4a55b;padding:32px;">
+      ${event.posterUrl ? `<img src="${escapeHtml(event.posterUrl)}" alt="${brandName} event poster" width="496" style="display:block;width:100%;max-width:496px;height:auto;max-height:300px;object-fit:cover;margin:0 auto 24px;border:1px solid rgba(242,217,161,0.22);" />` : ''}
       <p style="margin:0 0 8px;font:600 11px/1.4 Arial,sans-serif;letter-spacing:0.24em;color:#d4a55b;text-transform:uppercase;">${organizerName} PRESENTS</p>
       <h1 style="margin:0 0 6px;font:600 28px/1.15 Georgia,serif;color:#f2d9a1;">${brandName}</h1>
       <p style="margin:0 0 24px;font:italic 15px/1.4 Georgia,serif;color:#baa98c;">${editionSubtitle}</p>
@@ -721,21 +745,21 @@ async function sendEmail(
       <p style="margin:0;font:400 13px/1.6 Arial,sans-serif;color:#baa98c;">Your QR-coded luxury PDF pass${passNumbers.length > 1 ? 'es are' : ' is'} attached to this email. Present ${passNumbers.length > 1 ? 'them' : 'it'} at the gate on your phone or printed.</p>
     </div>
   </div>`
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: process.env.RESEND_FROM || 'onboarding@resend.dev',
-      to: [ticket.email],
-      subject: `Your NEW YEAR INFERNO Pass · ${passNumbers[0]}`,
-      html,
-      attachments: pdfs.map(p => ({ filename: p.filename, content: Buffer.from(p.content).toString('base64') })),
-    }),
+  await smtpTransport.sendMail({
+    from: { name: 'NEW YEAR INFERNO', address: emailFrom() },
+    to: ticket.email,
+    subject: `Your NEW YEAR INFERNO Pass · ${passNumbers[0]}`,
+    html,
+    text: `Hi ${ticket.name}, your ${countLabel} pass is confirmed. Ticket number${passNumbers.length > 1 ? 's' : ''}: ${passNumbers.join(', ')}. Your QR-coded PDF pass${passNumbers.length > 1 ? 'es are' : ' is'} attached.`,
+    attachments: pdfs.map(p => ({
+      filename: p.filename,
+      content: Buffer.from(p.content),
+      contentType: 'application/pdf',
+    })),
+    disableFileAccess: true,
+    disableUrlAccess: true,
   })
-  return { ok: response.ok, status: response.status }
+  return { ok: true }
 }
 
 async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | null) {
@@ -1122,6 +1146,7 @@ export default async function api(request: Request): Promise<Response> {
       neighborhood: event.neighborhood,
       city: event.city,
       address: event.address,
+      posterUrl: event.posterAssetUrl || event.posterUrl,
       mapsUrl: event.mapsUrl,
       ageRestriction: event.ageRestriction,
       contactPhone: event.siteSettings?.contactPhone,
@@ -1339,21 +1364,27 @@ export default async function api(request: Request): Promise<Response> {
     if (!input.name || !input.message || String(input.message).trim().length < 5) {
       return json({ error: 'Name and message are required' }, 400)
     }
-    if (process.env.RESEND_API_KEY) {
-      await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: process.env.RESEND_FROM || 'onboarding@resend.dev',
-          to: [process.env.RESEND_FROM || 'onboarding@resend.dev'],
-          reply_to: input.email || undefined,
-          subject: `NEW YEAR INFERNO Inquiry · ${input.subject || 'General'} · ${input.name}`,
-          text: `From: ${input.name}${input.email ? ` <${input.email}>` : ''}\nSubject: ${input.subject || 'General'}\n\n${input.message}`,
-        }),
-      }).catch(() => null)
+    if (!smtpTransport || !emailFrom()) return json({ error: 'Email service is not configured' }, 503)
+    const name = String(input.name).trim().slice(0, 100)
+    const senderEmail = String(input.email || '').trim().slice(0, 200)
+    const subject = String(input.subject || 'General').replace(/[\r\n]+/g, ' ').slice(0, 120)
+    const message = String(input.message).trim().slice(0, 4000)
+    const replyTo = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail) ? senderEmail : undefined
+    const text = `From: ${name}${replyTo ? ` <${replyTo}>` : ''}\nSubject: ${subject}\n\n${message}`
+    const html = `<div style="background:#0e0805;color:#f4e9d2;padding:32px;font:15px/1.6 Arial,sans-serif"><div style="max-width:600px;margin:auto;border:1px solid #d4a55b;padding:28px"><p style="color:#d4a55b;letter-spacing:.16em">NEW YEAR INFERNO · CONTACT</p><h1 style="color:#f2d9a1">${escapeHtml(subject)}</h1><p><strong>From:</strong> ${escapeHtml(name)}${replyTo ? ` &lt;${escapeHtml(replyTo)}&gt;` : ''}</p><div style="white-space:pre-wrap">${escapeHtml(message)}</div></div></div>`
+    try {
+      await smtpTransport.sendMail({
+        from: { name: 'NEW YEAR INFERNO', address: emailFrom() },
+        to: process.env.SMTP_TO || emailFrom(),
+        replyTo,
+        subject: `NEW YEAR INFERNO Inquiry · ${subject} · ${name}`,
+        text,
+        html,
+        disableFileAccess: true,
+        disableUrlAccess: true,
+      })
+    } catch {
+      return json({ error: 'Could not send the message right now' }, 502)
     }
     return json({ ok: true })
   }

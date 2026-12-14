@@ -136,6 +136,7 @@ export type SanitySiteSettings = {
   brandName?: string
   organizerName?: string
   logo?: unknown
+  logoUrl?: string
   navNightLabel?: string
   navEditionsLabel?: string
   navContactLabel?: string
@@ -144,6 +145,9 @@ export type SanitySiteSettings = {
   navPracticalLabel?: string
   navMenuLabel?: string
   calmViewLabel?: string
+  skipLinkLabel?: string
+  navigationAriaLabel?: string
+  closeDialogLabel?: string
   contactPhone?: string
   contactEmail?: string
   contactEmailHeading?: string
@@ -151,6 +155,9 @@ export type SanitySiteSettings = {
   contactEmailCtaLabel?: string
   instagramHandle?: string
   instagramUrl?: string
+  contactProfileImage?: unknown
+  contactProfileImageUrl?: string
+  contactProfileImageAlt?: string
   editionsTitle?: string
   editionsAccent?: string
   editionsSubtitle?: string
@@ -240,7 +247,11 @@ export type SanityEvent = {
   heroStageFacts?: Array<{ label?: string; value?: string }>
   heroPosterKicker?: string
   posterImage?: unknown
+  posterUrl?: string
   posterCaption?: string
+  heroBallImageUrl?: string
+  heroBallAlt?: string
+  heroBallAriaLabel?: string
   djLightsEnabled?: boolean
   date?: string
   endDate?: string
@@ -257,7 +268,11 @@ export type SanityEvent = {
   storyCopy?: string
   handChapterTitle?: string
   handHint?: string
+  handImageUrl?: string
+  handImageAlt?: string
+  handBallAriaLabel?: string
   passageCaption?: string
+  passageAriaLabel?: string
   passageSkipLabel?: string
   memoriesTitle?: string
   memoriesAccent?: string
@@ -273,7 +288,9 @@ export type SanityEvent = {
   cartridgeTopLabel?: string
   cartridgeBottomLabel?: string
   archiveCardTitle?: string
-  archivePreviewCards?: Array<{ title?: string; image?: unknown }>
+  archivePreviewCards?: Array<{ title?: string; image?: unknown; url?: string }>
+  instagramAvatarUrl?: string
+  instagramAvatarAlt?: string
   sinceYear?: string
   discoTitle?: string
   discoLinkLabel?: string
@@ -298,6 +315,7 @@ export type SanityEvent = {
   instagramPostsCount?: number
   instagramFollowersCount?: number
   instagramFollowingCount?: number
+  galleryScrollHint?: string
   socialCollectibles?: SanitySocialCollectible[]
   practicalHeading?: string
   practicalAccent?: string
@@ -316,14 +334,14 @@ export type SanityEvent = {
 }
 
 const query = encodeURIComponent(`{
-  "event": *[_type == "event" && published == true][0]{
+  "event": *[_type == "event" && published == true && !(_id in path("drafts.**"))][0]{
     ...,
     "ticketTypes": *[_type == "ticketType" && active == true && references(^._id)] | order(coalesce(sortOrder, 99) asc, price asc) {
       _id, name, tierCode, badge, price, inventory, benefits, sortOrder
     }
   },
   "pastEditions": *[_type == "pastEdition"] | order(coalesce(sortOrder, 99) asc, editionDate desc) {
-    _id, title, dateLabel, caption, description, posterImage
+    _id, title, dateLabel, caption, description, posterImage, posterUrl
   },
   "siteSettings": *[_type == "siteSettings"][0]
 }`)

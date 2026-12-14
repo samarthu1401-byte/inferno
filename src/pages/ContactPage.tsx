@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { PageCurtain, SiteFooter, SiteNav } from '../components/SiteChrome'
 import { API } from '../lib/api'
 import { useBodyClass, useModuleScript, useStylesheet } from '../lib/useStylesheet'
-import { loadSanityEvent } from '../sanity'
+import { loadSanityEvent, sanityImageUrl } from '../sanity'
 import type { SanityEvent } from '../sanity'
 
 export function ContactPage() {
@@ -91,7 +91,7 @@ export function ContactPage() {
     <>
       <PageCurtain event={content} />
       <a className="skip-link" href="#inhoud">
-        Skip to content
+        {settings?.skipLinkLabel || 'Skip to content'}
       </a>
       <div className="ambience" aria-hidden="true" />
       <SiteNav activePage="contact" event={content} />
@@ -183,7 +183,7 @@ export function ContactPage() {
 
               <div className="contact-submit">
                 <button className="button" type="submit" disabled={sending}>
-                  {sending ? 'Sending…' : `${settings?.contactSubmitLabel || 'Send'} `}
+                  {sending ? settings?.contactSendingLabel || 'Sending…' : `${settings?.contactSubmitLabel || 'Send'} `}
                 </button>
                 <a className="text-link" href={igUrl} target="_blank" rel="noopener">
                   {settings?.contactInstagramLabel || 'Open Instagram'}{' '}
@@ -210,7 +210,7 @@ export function ContactPage() {
           <aside className="contact-aside">
             <section>
               <div className="contact-profile">
-                <img src="/bento/surya-groups-avatar.webp" alt="" width={48} height={48} loading="lazy" decoding="async" />
+                <img src={sanityImageUrl(settings?.contactProfileImage, 96) || settings?.contactProfileImageUrl || '/bento/surya-groups-avatar.webp'} alt={settings?.contactProfileImageAlt || ''} width={48} height={48} loading="lazy" decoding="async" />
                 <h2>{igHandle}</h2>
               </div>
               <p className="instagram-stats">

@@ -251,7 +251,9 @@ export function HomePage() {
     content?.heroAccent || content?.heroWords?.[1] || 'Dance.',
     content?.heroFinalWord || content?.heroWords?.[2] || 'Enjoy.',
   ]
-  const posterUrl = sanityImageUrl(content?.posterImage, 1080) || '/edities/new-year-inferno-2026.webp?v=1796712672'
+  const posterUrl = sanityImageUrl(content?.posterImage, 1080) || content?.posterUrl || '/edities/new-year-inferno-2026.webp?v=1796712672'
+  const discoBallImageUrl = content?.heroBallImageUrl || '/misc/discoball-render.webp?v=05f8c203'
+  const discoBallImageSet = content?.heroBallImageUrl ? undefined : '/misc/discoball-render-400.webp?v=43ff4024 400w, /misc/discoball-render.webp?v=05f8c203 574w'
 
   const evDateObj = content?.date ? new Date(content.date) : new Date('2026-12-31T19:00:00+05:30')
   const heroDateText = evDateObj.toLocaleDateString('en-IN', {
@@ -382,7 +384,7 @@ export function HomePage() {
       ? content.archivePreviewCards.map((c, idx) => ({
         title: c.title || ['Dandiya Mahotsav.', 'Rang Ishq De.', 'Sunstorm.'][idx],
         img:
-          sanityImageUrl(c.image, 640) ||
+          sanityImageUrl(c.image, 640) || c.url ||
           ['/events/dandiya-mahotsav-640.webp', '/events/rang-ishq-de-640.webp', '/events/sunstorm-640.webp'][idx],
       }))
       : [
@@ -410,7 +412,7 @@ export function HomePage() {
       </div>
 
       <a className="skip-link" href="#avond">
-        Skip to content
+        {siteCopy?.skipLinkLabel || 'Skip to content'}
       </a>
       <div className="ambience" aria-hidden="true" />
       <div className="hero-atmosphere" aria-hidden="true" />
@@ -473,7 +475,7 @@ export function HomePage() {
               <span className="hero-poster__frame">
                 <img
                   src={posterUrl}
-                  srcSet={!content?.posterImage ? '/edities/new-year-inferno-2026-200.webp?v=1796712672 200w, /edities/new-year-inferno-2026-320.webp?v=1796712672 320w, /edities/new-year-inferno-2026-640.webp?v=1796712672 640w, /edities/new-year-inferno-2026.webp?v=1796712672 1080w' : undefined}
+                  srcSet={!content?.posterImage && !content?.posterUrl ? '/edities/new-year-inferno-2026-200.webp?v=1796712672 200w, /edities/new-year-inferno-2026-320.webp?v=1796712672 320w, /edities/new-year-inferno-2026-640.webp?v=1796712672 640w, /edities/new-year-inferno-2026.webp?v=1796712672 1080w' : undefined}
                   sizes="(max-width: 560px) 96px, (max-width: 900px) 108px, 196px"
                   alt={`${brandTitle} — ${editionSubtitle}`}
                   width={640}
@@ -537,14 +539,14 @@ export function HomePage() {
             <button
               className="ball-control hero-ball"
               type="button"
-              aria-label="Make the mirror tiles move. Use the arrow keys or Enter."
+              aria-label={content?.heroBallAriaLabel || 'Make the mirror tiles move. Use the arrow keys or Enter.'}
             >
               <img
                 className="ball-fallback"
-                src="/misc/discoball-render.webp?v=05f8c203"
-                srcSet="/misc/discoball-render-400.webp?v=43ff4024 400w, /misc/discoball-render.webp?v=05f8c203 574w"
+                src={discoBallImageUrl}
+                srcSet={discoBallImageSet}
                 sizes="(max-width: 560px) 70vw, (max-width: 900px) 44vw, 50vw"
-                alt=""
+                alt={content?.heroBallAlt || ''}
                 width={574}
                 height={574}
                 decoding="async"
@@ -787,14 +789,14 @@ export function HomePage() {
                 <button
                   className="ball-control dock-ball"
                   type="button"
-                  aria-label="Play with the disco ball. Use the arrow keys or Enter."
+                  aria-label={content?.heroBallAriaLabel || 'Play with the disco ball. Use the arrow keys or Enter.'}
                 >
                   <img
                     className="ball-fallback"
-                    src="/misc/discoball-render.webp?v=05f8c203"
-                    srcSet="/misc/discoball-render-400.webp?v=43ff4024 400w, /misc/discoball-render.webp?v=05f8c203 574w"
+                    src={discoBallImageUrl}
+                    srcSet={discoBallImageSet}
                     sizes="(max-width: 560px) 48vw, (max-width: 900px) 32vw, 304px"
-                    alt=""
+                    alt={content?.heroBallAlt || ''}
                     loading="lazy"
                     width={574}
                     height={574}
@@ -825,7 +827,7 @@ export function HomePage() {
 
               <div className="card instagram-card" id="instagram">
                 <a className="instagram-profile" href={igUrl} target="_blank" rel="noopener">
-                  <img src="/bento/surya-groups-avatar.webp" alt="" loading="lazy" width={112} height={112} />
+                  <img src={content?.instagramAvatarUrl || '/bento/surya-groups-avatar.webp'} alt={content?.instagramAvatarAlt || ''} loading="lazy" width={112} height={112} />
                   <div>
                     <h3>{igHandle}</h3>
                     <p>{content?.instagramTagline || 'In between Fridays, too.'}</p>
@@ -941,12 +943,12 @@ export function HomePage() {
             <button
               className="ball-control hand-ball"
               type="button"
-              aria-label="Hold the disco ball to squeeze it. Hold Space or Enter."
+              aria-label={content?.handBallAriaLabel || 'Hold the disco ball to squeeze it. Hold Space or Enter.'}
             >
               <img
                 className="hand-fallback"
-                src="/misc/hand-discobal-concept.jpg?v=5ea190f2"
-                alt="A bronze hand holds a disco ball"
+                src={content?.handImageUrl || '/misc/hand-discobal-concept.jpg?v=5ea190f2'}
+                alt={content?.handImageAlt || 'A bronze hand holds a disco ball'}
                 loading="lazy"
                 width={1254}
                 height={1254}
@@ -964,7 +966,7 @@ export function HomePage() {
           </div>
         </section>
 
-        <section className="passage" id="binnen" aria-label="From mirrors to memories">
+        <section className="passage" id="binnen" aria-label={content?.passageAriaLabel || 'From mirrors to memories'}>
           <div className="portal-frame" aria-hidden="true" />
           <div className="passage-caption" aria-hidden="true">
             <p data-passage-caption>{content?.passageCaption || 'Follow the mirrors.'}</p>
@@ -1032,7 +1034,7 @@ export function HomePage() {
               </div>
             </div>
             <p className="gallery-note">
-              <span className="wall-scroll-hint">Scroll through the night · </span>
+              <span className="wall-scroll-hint">{content?.galleryScrollHint || 'Scroll through the night'} · </span>
               {content?.memoriesNote || 'The faces. The Friday. The feeling that stays.'}
             </p>
           </div>

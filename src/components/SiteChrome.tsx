@@ -137,7 +137,7 @@ export function SiteNav({ activePage, isTicketsPage = false, event }: NavProps) 
   }, [isTicketsPage])
 
   const isHome = activePage === 'home'
-  const logoSrc = sanityImageUrl(event?.siteSettings?.logo, 480) || '/misc/new-year-inferno-logo.webp'
+  const logoSrc = sanityImageUrl(event?.siteSettings?.logo, 480) || event?.siteSettings?.logoUrl || '/misc/new-year-inferno-logo.webp'
   const navNight = event?.siteSettings?.navNightLabel || 'The night'
   const navEditions = event?.siteSettings?.navEditionsLabel || 'Editions'
   const navContact = event?.siteSettings?.navContactLabel || 'Contact'
@@ -154,7 +154,7 @@ export function SiteNav({ activePage, isTicketsPage = false, event }: NavProps) 
         <img src={logoSrc} alt={brandName} width={480} height={338} decoding="async" />
       </a>
 
-      <nav className="desktop-nav" aria-label="Main navigation">
+      <nav className="desktop-nav" aria-label={event?.siteSettings?.navigationAriaLabel || 'Main navigation'}>
         <a href={isHome ? '#avond' : '/'}>{navNight}</a>
         <a href="/edities.html" aria-current={activePage === 'edities' ? 'page' : undefined}>
           {navEditions}
@@ -197,7 +197,7 @@ export function SiteNav({ activePage, isTicketsPage = false, event }: NavProps) 
         </button>
       </div>
 
-      <nav id="mobile-menu" className="mobile-menu" aria-label="Mobile navigation" hidden={!mobileOpen}>
+      <nav id="mobile-menu" className="mobile-menu" aria-label={event?.siteSettings?.navigationAriaLabel || 'Mobile navigation'} hidden={!mobileOpen}>
         <a href={isHome ? '#avond' : '/'} onClick={() => setMobileOpen(false)}>
           {navNight}
         </a>

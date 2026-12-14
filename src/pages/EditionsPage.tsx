@@ -94,7 +94,7 @@ export function EditionsPage() {
     year: 'numeric',
     timeZone: 'Asia/Kolkata',
   })
-  const nextPoster = sanityImageUrl(content?.posterImage, 1080) || '/edities/new-year-inferno-2026.webp?v=1796712672'
+  const nextPoster = sanityImageUrl(content?.posterImage, 1080) || content?.posterUrl || '/edities/new-year-inferno-2026.webp?v=1796712672'
 
   const archive = content?.pastEditions?.length
     ? content.pastEditions.map(item => ({
@@ -102,8 +102,8 @@ export function EditionsPage() {
         dateLabel: item.dateLabel,
         caption: item.caption || item.title,
         description: item.description,
-        posterUrl: sanityImageUrl(item.posterImage, 640) || '/events/sunstorm-640.webp',
-        fullUrl: sanityImageUrl(item.posterImage, 1080) || '/events/sunstorm.webp',
+        posterUrl: sanityImageUrl(item.posterImage, 640) || item.posterUrl || '/events/sunstorm-640.webp',
+        fullUrl: sanityImageUrl(item.posterImage, 1080) || item.posterUrl || '/events/sunstorm.webp',
       }))
     : DEFAULT_ARCHIVE
 
@@ -111,7 +111,7 @@ export function EditionsPage() {
     <>
       <PageCurtain event={content} />
       <a className="skip-link" href="#inhoud">
-        Skip to content
+        {content?.siteSettings?.skipLinkLabel || 'Skip to content'}
       </a>
       <div className="ambience" aria-hidden="true" />
       <SiteNav activePage="edities" event={content} />
@@ -140,7 +140,7 @@ export function EditionsPage() {
           >
             <img
               src={nextPoster}
-              srcSet={!content?.posterImage ? '/edities/new-year-inferno-2026-200.webp?v=1796712672 200w, /edities/new-year-inferno-2026-320.webp?v=1796712672 320w, /edities/new-year-inferno-2026-640.webp?v=1796712672 640w, /edities/new-year-inferno-2026.webp?v=1796712672 1080w' : undefined}
+              srcSet={!content?.posterImage && !content?.posterUrl ? '/edities/new-year-inferno-2026-200.webp?v=1796712672 200w, /edities/new-year-inferno-2026-320.webp?v=1796712672 320w, /edities/new-year-inferno-2026-640.webp?v=1796712672 640w, /edities/new-year-inferno-2026.webp?v=1796712672 1080w' : undefined}
               sizes="(max-width: 560px) 46vw, (max-width: 900px) 32vw, 340px"
               alt={`Poster ${title}`}
               width={1080}
@@ -216,7 +216,7 @@ export function EditionsPage() {
         <button
           className="circle-button poster-dialog__close"
           type="button"
-          aria-label="Close"
+          aria-label={content?.siteSettings?.closeDialogLabel || 'Close'}
           onClick={() => setModalPoster(null)}
         >
           ×
