@@ -132,6 +132,7 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
   const [status, setStatus] = useState<'idle' | 'busy' | 'success' | 'error'>('idle')
   const [message, setMessage] = useState('')
   const [issuedPasses, setIssuedPasses] = useState<IssuedPass[]>([])
+  const [bundlePdfUrl, setBundlePdfUrl] = useState('')
   const [lastOrderId, setLastOrderId] = useState('')
   const [currentUnitPrice, setCurrentUnitPrice] = useState(option.price)
 
@@ -153,6 +154,7 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
   const applyIssuedResult = (payload: {
     ticketNumber?: string | null
     downloadUrl?: string | null
+    bundleDownloadUrl?: string | null
     tickets?: Array<{ ticketNumber: string; downloadUrl: string }>
   }) => {
     const list: IssuedPass[] = payload.tickets?.length
@@ -170,11 +172,18 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
         : []
 
     if (!list.length) return false
+    const rawBundle = payload.bundleDownloadUrl || payload.downloadUrl
+    const primaryUrl = rawBundle ? `${API}${rawBundle}` : list[0].downloadUrl
+    const primaryFilename =
+      list.length > 1 ? `${list[0].ticketNumber}-all-${list.length}-passes.pdf` : `${list[0].ticketNumber}.pdf`
     setIssuedPasses(list)
+    setBundlePdfUrl(primaryUrl)
     setStatus('success')
     const successLead = cfg.passSuccessPrefix || 'Confirmed! Your QR PDF pass'
-    setMessage(`${successLead}${list.length > 1 ? 'es are' : ' is'} ready below and emailed to ${customer.email}.`)
-    triggerPdfDownload(list[0].downloadUrl, `${list[0].ticketNumber}.pdf`)
+    setMessage(
+      `${successLead}${list.length > 1 ? 'es are ready in one combined PDF below and' : ' is ready below and'} emailed to ${customer.email}.`,
+    )
+    triggerPdfDownload(primaryUrl, primaryFilename)
     return true
   }
 
@@ -573,11 +582,40 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
               </div>
             </div>
 
+            {issuedPasses.length > 1 && bundlePdfUrl && (
+              <div className="inf-issued-card" style={{ borderColor: 'rgba(212, 165, 91, 0.55)', background: 'rgba(212, 165, 91, 0.1)' }}>
+                <div>
+                  <span className="inf-eyebrow">ALL {issuedPasses.length} PASSES · SINGLE PDF</span>
+                  <strong>{issuedPasses.length} Pages ({issuedPasses[0].ticketNumber}…)</strong>
+                </div>
+                <div className="inf-issued-actions">
+                  <a
+                    className="inf-btn-gold"
+                    style={{ marginTop: 0, width: 'auto', padding: '11px 16px' }}
+                    href={bundlePdfUrl}
+                    download={`${issuedPasses[0].ticketNumber}-all-${issuedPasses.length}-passes.pdf`}
+                  >
+                    <Download size={15} /> Download All ({issuedPasses.length})
+                  </a>
+                  <a
+                    className="inf-btn-outline"
+                    style={{ padding: '10px 12px' }}
+                    href={`${bundlePdfUrl}&inline=1`}
+                    target="_blank"
+                    rel="noopener"
+                    title="Open combined PDF in new tab"
+                  >
+                    <ExternalLink size={14} />
+                  </a>
+                </div>
+              </div>
+            )}
+
             <div className="inf-issued-list">
-              {issuedPasses.map(pass => (
+              {issuedPasses.map((pass, idx) => (
                 <div className="inf-issued-card" key={pass.ticketNumber}>
                   <div>
-                    <span className="inf-eyebrow">PASS NUMBER</span>
+                    <span className="inf-eyebrow">PASS {issuedPasses.length > 1 ? `${idx + 1} OF ${issuedPasses.length}` : 'NUMBER'}</span>
                     <strong>{pass.ticketNumber}</strong>
                   </div>
                   <div className="inf-issued-actions">

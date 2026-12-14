@@ -459,24 +459,36 @@ function drawCreativeQr(
   })
 }
 
-export async function createPdf(ticket: TicketRenderData) {
-  const pdf = await PDFDocument.create()
-  const page = pdf.addPage([595, 842])
-  const serifBold = await pdf.embedFont(StandardFonts.TimesRomanBold)
-  const serifItalic = await pdf.embedFont(StandardFonts.TimesRomanItalic)
-  const sansBold = await pdf.embedFont(StandardFonts.HelveticaBold)
-  const sans = await pdf.embedFont(StandardFonts.Helvetica)
-  const monoBold = await pdf.embedFont(StandardFonts.CourierBold)
+type PdfFonts = {
+  serifBold: any
+  serifItalic: any
+  sansBold: any
+  sans: any
+  monoBold: any
+}
 
-  // Palette matching website (#0e0805, #150b07, #d4a55b, #f2d9a1, #f4e9d2, #baa98c)
-  const night = rgb(0.055, 0.031, 0.020)
-  const nightPanel = rgb(0.082, 0.043, 0.027)
-  const nightInset = rgb(0.114, 0.063, 0.043)
-  const gold = rgb(0.831, 0.647, 0.357)
-  const lightGold = rgb(0.949, 0.851, 0.631)
-  const cream = rgb(0.957, 0.914, 0.824)
-  const muted = rgb(0.729, 0.663, 0.549)
-  const goldHairline = rgb(0.42, 0.32, 0.18)
+type PdfPalette = {
+  night: ReturnType<typeof rgb>
+  nightPanel: ReturnType<typeof rgb>
+  nightInset: ReturnType<typeof rgb>
+  gold: ReturnType<typeof rgb>
+  lightGold: ReturnType<typeof rgb>
+  cream: ReturnType<typeof rgb>
+  muted: ReturnType<typeof rgb>
+  goldHairline: ReturnType<typeof rgb>
+}
+
+function drawPassPage(
+  pdf: PDFDocument,
+  ticket: TicketRenderData,
+  fonts: PdfFonts,
+  palette: PdfPalette,
+  passIndex = 0,
+  passTotal = 1,
+) {
+  const page = pdf.addPage([595, 842])
+  const { serifBold, serifItalic, sansBold, sans, monoBold } = fonts
+  const { night, nightPanel, nightInset, gold, lightGold, cream, muted, goldHairline } = palette
 
   const event = ticket.event || {}
   const isVip = /vip/i.test(ticket.type)
@@ -596,7 +608,8 @@ export async function createPdf(ticket: TicketRenderData) {
   drawLabelVal('ENTRY POLICY', entryPolicy, 345, 582, entryPolicy.length > 28 ? 8.5 : 11)
 
   // Highlighted Ticket Tier Summary Bar
-  page.drawText('OFFICIAL ENTRY PASS', { x: 52, y: 522, size: 9, font: sansBold, color: gold })
+  const passHeading = passTotal > 1 ? `OFFICIAL ENTRY PASS  ·  PASS ${passIndex + 1} OF ${passTotal}` : 'OFFICIAL ENTRY PASS'
+  page.drawText(passHeading, { x: 52, y: 522, size: 9, font: sansBold, color: gold })
   page.drawText(safePdfText(ticket.type), { x: 52, y: 492, size: 22, font: serifBold, color: lightGold })
   const benefitLine = (ticket.benefits?.length ? ticket.benefits.join(' · ') : isVip
     ? 'Priority entry · Premium bar access · Dedicated lounge zone'
@@ -710,8 +723,36 @@ export async function createPdf(ticket: TicketRenderData) {
     font: sans,
     color: gold,
   })
+}
 
+export async function createBatchPdf(tickets: TicketRenderData[]) {
+  if (!tickets.length) throw new Error('At least one ticket is required')
+  const pdf = await PDFDocument.create()
+  const fonts: PdfFonts = {
+    serifBold: await pdf.embedFont(StandardFonts.TimesRomanBold),
+    serifItalic: await pdf.embedFont(StandardFonts.TimesRomanItalic),
+    sansBold: await pdf.embedFont(StandardFonts.HelveticaBold),
+    sans: await pdf.embedFont(StandardFonts.Helvetica),
+    monoBold: await pdf.embedFont(StandardFonts.CourierBold),
+  }
+  const palette: PdfPalette = {
+    night: rgb(0.055, 0.031, 0.020),
+    nightPanel: rgb(0.082, 0.043, 0.027),
+    nightInset: rgb(0.114, 0.063, 0.043),
+    gold: rgb(0.831, 0.647, 0.357),
+    lightGold: rgb(0.949, 0.851, 0.631),
+    cream: rgb(0.957, 0.914, 0.824),
+    muted: rgb(0.729, 0.663, 0.549),
+    goldHairline: rgb(0.42, 0.32, 0.18),
+  }
+  for (let i = 0; i < tickets.length; i++) {
+    drawPassPage(pdf, tickets[i], fonts, palette, i, tickets.length)
+  }
   return await pdf.save()
+}
+
+export async function createPdf(ticket: TicketRenderData) {
+  return createBatchPdf([ticket])
 }
 
 async function sendEmail(
@@ -782,15 +823,20 @@ async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | nul
         qrToken: t.qr_token,
         downloadUrl: `/tickets/download?ticketNumber=${encodeURIComponent(t.ticket_number)}&token=${encodeURIComponent(t.qr_token)}`,
       }))
+      const bundleDownloadUrl =
+        tickets.length > 1
+          ? `/tickets/download?orderId=${encodeURIComponent(razorpayOrderId)}&token=${encodeURIComponent(tickets[0].qrToken)}`
+          : tickets[0].downloadUrl
       return {
         duplicate: true,
         ticketNumber: tickets[0].ticketNumber,
         qrToken: tickets[0].qrToken,
-        downloadUrl: tickets[0].downloadUrl,
+        downloadUrl: bundleDownloadUrl,
+        bundleDownloadUrl,
         tickets,
       }
     }
-    return { duplicate: true, ticketNumber: null, qrToken: null, downloadUrl: null, tickets: [] }
+    return { duplicate: true, ticketNumber: null, qrToken: null, downloadUrl: null, bundleDownloadUrl: null, tickets: [] }
   }
 
   const order = orders[0]
@@ -809,7 +855,7 @@ async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | nul
   const unitAmount = Number(ticketSnapshot.pricePaise || Math.round(Number(order.amount_paise) / qty))
 
   const createdTickets: Array<{ id: string; ticketNumber: string; qrToken: string; downloadUrl: string }> = []
-  const pdfAttachments: Array<{ filename: string; content: Uint8Array }> = []
+  const renderList: TicketRenderData[] = []
 
   for (let i = 0; i < qty; i++) {
     const number = ticketNumber()
@@ -831,8 +877,7 @@ async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | nul
       amount: unitAmount,
       event: eventSnapshot,
     }
-    const pdf = await createPdf(renderData)
-    pdfAttachments.push({ filename: `${number}.pdf`, content: pdf })
+    renderList.push(renderData)
     createdTickets.push({
       id: created[0].id,
       ticketNumber: number,
@@ -841,21 +886,17 @@ async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | nul
     })
   }
 
+  const combinedPdf = await createBatchPdf(renderList)
+  const pdfFilename =
+    qty > 1 ? `${createdTickets[0].ticketNumber}-all-${qty}-passes.pdf` : `${createdTickets[0].ticketNumber}.pdf`
+  const bundleDownloadUrl =
+    qty > 1
+      ? `/tickets/download?orderId=${encodeURIComponent(razorpayOrderId)}&token=${encodeURIComponent(createdTickets[0].qrToken)}`
+      : createdTickets[0].downloadUrl
+
   const mail = await sendEmail(
-    {
-      number: createdTickets[0].ticketNumber,
-      qrToken: createdTickets[0].qrToken,
-      name: order.customer_name,
-      email: order.email,
-      mobile: order.mobile,
-      city: order.city,
-      type: typeName,
-      badge: typeBadge,
-      benefits,
-      amount: unitAmount,
-      event: eventSnapshot,
-    },
-    pdfAttachments,
+    renderList[0],
+    [{ filename: pdfFilename, content: combinedPdf }],
     createdTickets.map(t => t.ticketNumber),
   ).catch(() => ({ ok: false }))
 
@@ -867,7 +908,8 @@ async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | nul
     duplicate: false,
     ticketNumber: createdTickets[0].ticketNumber,
     qrToken: createdTickets[0].qrToken,
-    downloadUrl: createdTickets[0].downloadUrl,
+    downloadUrl: bundleDownloadUrl,
+    bundleDownloadUrl,
     tickets: createdTickets.map(({ ticketNumber: tn, qrToken: qt, downloadUrl: du }) => ({
       ticketNumber: tn,
       qrToken: qt,
@@ -1253,50 +1295,88 @@ export default async function api(request: Request): Promise<Response> {
         qrToken: r.qr_token,
         downloadUrl: `/tickets/download?ticketNumber=${encodeURIComponent(r.ticket_number)}&token=${encodeURIComponent(r.qr_token)}`,
       }))
+    const bundleDownloadUrl =
+      tickets.length > 1
+        ? `/tickets/download?orderId=${encodeURIComponent(orderId)}&token=${encodeURIComponent(tickets[0].qrToken)}`
+        : tickets[0]?.downloadUrl || null
     return json({
       status: rows[0].status,
       ticketNumber: tickets[0]?.ticketNumber || null,
-      downloadUrl: tickets[0]?.downloadUrl || null,
+      downloadUrl: bundleDownloadUrl,
+      bundleDownloadUrl,
       tickets,
     })
   }
 
   if (url.pathname === '/tickets/download' && request.method === 'GET') {
     const number = url.searchParams.get('ticketNumber')
+    const orderIdParam = url.searchParams.get('orderId')
     const token = url.searchParams.get('token')
     const inline = url.searchParams.get('inline') === '1'
-    if (!number || !token) return new Response('Missing ticket credentials', { status: 400 })
-    const rows = await sql`
-      select t.ticket_number,t.qr_token,o.customer_name,o.email,o.mobile,o.city,o.amount_paise,o.quantity,o.event_snapshot,o.ticket_snapshot,tt.name as ticket_type,tt.badge,tt.benefits
-      from tickets t
-      join orders o on o.id=t.order_id
-      join ticket_types tt on tt.id=o.ticket_type_id
-      where t.ticket_number=${number} and t.qr_token=${token} and o.status='paid'
-      limit 1`
+    if (!token || (!number && !orderIdParam)) {
+      return new Response('Missing ticket credentials', { status: 400 })
+    }
+
+    let rows: any[] = []
+    if (orderIdParam) {
+      const authMatch = await sql`
+        select o.id
+        from orders o
+        join tickets t on t.order_id = o.id
+        where o.razorpay_order_id=${orderIdParam} and t.qr_token=${token} and o.status='paid'
+        limit 1`
+      if (!authMatch[0]) return new Response('Ticket bundle not found', { status: 404 })
+      rows = await sql`
+        select t.ticket_number,t.qr_token,o.customer_name,o.email,o.mobile,o.city,o.amount_paise,o.quantity,o.event_snapshot,o.ticket_snapshot,tt.name as ticket_type,tt.badge,tt.benefits
+        from tickets t
+        join orders o on o.id=t.order_id
+        join ticket_types tt on tt.id=o.ticket_type_id
+        where o.id=${authMatch[0].id} and o.status='paid'
+        order by t.created_at asc`
+    } else {
+      rows = await sql`
+        select t.ticket_number,t.qr_token,o.customer_name,o.email,o.mobile,o.city,o.amount_paise,o.quantity,o.event_snapshot,o.ticket_snapshot,tt.name as ticket_type,tt.badge,tt.benefits
+        from tickets t
+        join orders o on o.id=t.order_id
+        join ticket_types tt on tt.id=o.ticket_type_id
+        where t.ticket_number=${number} and t.qr_token=${token} and o.status='paid'
+        limit 1`
+    }
     if (!rows[0]) return new Response('Ticket not found', { status: 404 })
-    const eventSnapshot = asRecord(rows[0].event_snapshot) as TicketEventSnapshot
-    const ticketSnapshot = asRecord(rows[0].ticket_snapshot)
-    const quantity = Math.max(1, Number(rows[0].quantity || 1))
-    const unitAmount = Number(ticketSnapshot.pricePaise || Math.round(Number(rows[0].amount_paise) / quantity))
-    const pdf = await createPdf({
-      number: rows[0].ticket_number,
-      qrToken: rows[0].qr_token,
-      name: rows[0].customer_name,
-      email: rows[0].email,
-      mobile: rows[0].mobile,
-      city: rows[0].city,
-      type: String(ticketSnapshot.name || rows[0].ticket_type),
-      badge: String(ticketSnapshot.badge || rows[0].badge || ''),
-      benefits: Array.isArray(ticketSnapshot.benefits) ? ticketSnapshot.benefits : String(rows[0].benefits || '').split(' · ').filter(Boolean),
-      amount: unitAmount,
-      event: eventSnapshot,
+
+    const renderList: TicketRenderData[] = rows.map(row => {
+      const eventSnapshot = asRecord(row.event_snapshot) as TicketEventSnapshot
+      const ticketSnapshot = asRecord(row.ticket_snapshot)
+      const quantity = Math.max(1, Number(row.quantity || 1))
+      const unitAmount = Number(ticketSnapshot.pricePaise || Math.round(Number(row.amount_paise) / quantity))
+      return {
+        number: row.ticket_number,
+        qrToken: row.qr_token,
+        name: row.customer_name,
+        email: row.email,
+        mobile: row.mobile,
+        city: row.city,
+        type: String(ticketSnapshot.name || row.ticket_type),
+        badge: String(ticketSnapshot.badge || row.badge || ''),
+        benefits: Array.isArray(ticketSnapshot.benefits)
+          ? ticketSnapshot.benefits
+          : String(row.benefits || '').split(' · ').filter(Boolean),
+        amount: unitAmount,
+        event: eventSnapshot,
+      }
     })
+
+    const pdf = await createBatchPdf(renderList)
+    const filename =
+      renderList.length > 1
+        ? `${renderList[0].number}-all-${renderList.length}-passes.pdf`
+        : `${renderList[0].number}.pdf`
     const pdfBody = new ArrayBuffer(pdf.byteLength)
     new Uint8Array(pdfBody).set(pdf)
     return new Response(pdfBody, {
       headers: {
         'content-type': 'application/pdf',
-        'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${rows[0].ticket_number}.pdf"`,
+        'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${filename}"`,
         'cache-control': 'private, no-store',
         ...CORS_HEADERS,
       },
