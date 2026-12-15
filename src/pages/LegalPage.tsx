@@ -211,14 +211,16 @@ export function LegalPage({ kind }: { kind: LegalKind }) {
       ? eventData?.siteSettings?.legalPrivacyContent
       : eventData?.siteSettings?.legalRefundContent
   const policyUpdated = eventData?.siteSettings?.legalLastUpdated || 'December 15, 2026'
-  const cmsSections = cmsContent?.trim()
-    ? cmsContent.trim().split(/\n\s*\n/).map(block => block.trim()).filter(Boolean).map(block => {
-      const lines = block.split('\n')
-      const heading = lines[0].replace(/^###\s*/, '')
-      const items = lines.slice(lines[0].startsWith('###') ? 1 : 0).map(line => line.replace(/^-\s*/, '')).filter(Boolean)
-      return [heading, items.length ? items : [heading]] as [string, string[]]
-    })
-    : null
+  const cmsSections = cmsContent?.trim() ? (() => {
+    const parsed: Array<[string, string[]]> = []
+    for (const line of cmsContent.trim().split('\n')) {
+      const value = line.trim()
+      if (!value) continue
+      if (value.startsWith('### ')) parsed.push([value.slice(4), []])
+      else if (parsed.length) parsed[parsed.length - 1][1].push(value.replace(/^-\s*/, ''))
+    }
+    return parsed.filter(([, items]) => items.length)
+  })() : null
   const sections = cmsSections || page.sections
 
   useEffect(() => {
