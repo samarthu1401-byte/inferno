@@ -409,6 +409,7 @@ export const siteSettings = {
     { name: 'editions', title: 'Editions Page' },
     { name: 'contact', title: 'Contact Page' },
     { name: 'footer', title: 'Footer & Legal' },
+    { name: 'legal', title: 'Legal Policies' },
   ],
   fields: [
     { name: 'brandName', title: 'Brand Name', type: 'string', group: 'global', initialValue: 'NEW YEAR INFERNO' },
@@ -516,5 +517,9 @@ export const siteSettings = {
     { name: 'faqMoreQuestion', title: 'FAQ Contact Prompt', type: 'string', group: 'global' },
     { name: 'faqMoreCta', title: 'FAQ Contact Link', type: 'string', group: 'global' },
     { name: 'legalText', title: 'Footer Legal Line', type: 'string', group: 'footer' },
+    { name: 'legalLastUpdated', title: 'Policy Last Updated', type: 'string', group: 'legal' },
+    { name: 'legalTermsContent', title: 'Terms & Conditions Content', type: 'text', rows: 24, group: 'legal', description: 'Separate sections with blank lines. Start headings with ### and bullets with -.' },
+    { name: 'legalPrivacyContent', title: 'Privacy Policy Content', type: 'text', rows: 24, group: 'legal', description: 'Separate sections with blank lines. Start headings with ### and bullets with -.' },
+    { name: 'legalRefundContent', title: 'Refund & Cancellation Content', type: 'text', rows: 24, group: 'legal', description: 'Separate sections with blank lines. Start headings with ### and bullets with -.' },
   ],
 }
