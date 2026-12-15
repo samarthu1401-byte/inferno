@@ -224,6 +224,10 @@ export type SanitySiteSettings = {
   footerPartnerLabel?: string
   footerInstagramLabel?: string
   legalText?: string
+  legalTermsContent?: string
+  legalPrivacyContent?: string
+  legalRefundContent?: string
+  legalLastUpdated?: string
 }
 
 export type SanityEvent = {

@@ -516,5 +516,9 @@ export const siteSettings = {
     { name: 'faqMoreQuestion', title: 'FAQ Contact Prompt', type: 'string', group: 'global' },
     { name: 'faqMoreCta', title: 'FAQ Contact Link', type: 'string', group: 'global' },
     { name: 'legalText', title: 'Footer Legal Line', type: 'string', group: 'footer' },
+    { name: 'legalLastUpdated', title: 'Policy Last Updated', type: 'string', group: 'legal' },
+    { name: 'legalTermsContent', title: 'Terms & Conditions Content', type: 'text', rows: 24, group: 'legal', description: 'Separate sections with blank lines. Start headings with ### and bullets with -.' },
+    { name: 'legalPrivacyContent', title: 'Privacy Policy Content', type: 'text', rows: 24, group: 'legal', description: 'Separate sections with blank lines. Start headings with ### and bullets with -.' },
+    { name: 'legalRefundContent', title: 'Refund & Cancellation Content', type: 'text', rows: 24, group: 'legal', description: 'Separate sections with blank lines. Start headings with ### and bullets with -.' },
   ],
 }

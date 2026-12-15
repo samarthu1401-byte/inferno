@@ -72,7 +72,7 @@ export function PageCurtain({ event }: { event?: SanityEvent | null }) {
 }
 
 type NavProps = {
-  activePage: 'home' | 'edities' | 'tickets' | 'contact'
+  activePage: 'home' | 'edities' | 'tickets' | 'contact' | 'terms' | 'privacy' | 'refund'
   isTicketsPage?: boolean
   event?: SanityEvent | null
 }
@@ -212,7 +212,7 @@ export function SiteNav({ activePage, isTicketsPage = false, event }: NavProps) 
 
 type FooterProps = {
   isHome?: boolean
-  activePage?: 'home' | 'edities' | 'tickets' | 'contact'
+  activePage?: 'home' | 'edities' | 'tickets' | 'contact' | 'terms' | 'privacy' | 'refund'
   event?: SanityEvent | null
 }
 
@@ -345,7 +345,9 @@ export function SiteFooter({ isHome = false, activePage = 'home', event }: Foote
               <a href="https://vebgenix.com" target="_blank" rel="noopener">
                 vebgenix.com
               </a>
-              {' · '}<a href="/terms.html">Terms</a>{' · '}<a href="/privacy.html">Privacy</a>{' · '}<a href="/refund.html">Refunds</a>
+              {' · '}<a href="/terms.html" aria-current={activePage === 'terms' ? 'page' : undefined}>Terms</a>
+              {' · '}<a href="/privacy.html" aria-current={activePage === 'privacy' ? 'page' : undefined}>Privacy</a>
+              {' · '}<a href="/refund.html" aria-current={activePage === 'refund' ? 'page' : undefined}>Refunds</a>
             </p>
             {!isHome && (
               <p className="legal legal-credit">
