@@ -59,7 +59,7 @@ const DEFAULT_PARTNERS: Array<{ name: string; logoUrl: string; invertOnDark: boo
 
 export function HomePage() {
   useStylesheet('/assets/main-DpVtrRou.css')
-  useModuleScript('/assets/main-ASYncNpP.js?v=1796712672')
+  useModuleScript('/assets/main-ASYncNpP.js?v=20261215')
 
   const [content, setContent] = useState<SanityEvent | null>(null)
   const [liveTickets, setLiveTickets] = useState<TicketOption[] | null>(null)
