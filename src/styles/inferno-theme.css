@@ -230,7 +230,7 @@ html.is-preloading body {
   color: transparent !important;
   -webkit-text-fill-color: transparent;
   filter: drop-shadow(0 0 20px rgba(246, 196, 104, 0.58)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6));
-  animation: nyi-shine 3.75s cubic-bezier(0.45, 0, 0.25, 1) infinite, dj-heartbeat 1.35s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  animation: nyi-shine 5.5s cubic-bezier(0.45, 0, 0.25, 1) infinite, dj-heartbeat 1.9s cubic-bezier(0.37, 0, 0.63, 1) infinite;
   will-change: transform;
   transform-origin: 50% 60%;
 }
@@ -247,7 +247,7 @@ html.is-preloading body {
   pointer-events: none;
   z-index: -1;
   will-change: transform, opacity;
-  animation: dj-title-flash 1.15s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: dj-title-flash 1.9s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 }
 
 .site-nav .monogram.has-logo {
@@ -397,35 +397,29 @@ html.is-preloading body {
   }
 
   35% {
-    transform: scale(1.035);
+    transform: scale(1.028);
   }
 
   65% {
-    transform: scale(1.012);
+    transform: scale(1.01);
   }
 }
 
 @keyframes dj-title-flash {
   0%,
-  56%,
   100% {
-    opacity: 0.22;
-    transform: translate(-50%, -50%) scale(0.94);
+    opacity: 0.24;
+    transform: translate(-50%, -50%) scale(0.95);
   }
 
-  12% {
-    opacity: 0.85;
-    transform: translate(-50%, -50%) scale(1.08);
+  35% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(1.05);
   }
 
-  24% {
-    opacity: 0.35;
-    transform: translate(-50%, -50%) scale(0.98);
-  }
-
-  36% {
-    opacity: 0.68;
-    transform: translate(-50%, -50%) scale(1.04);
+  65% {
+    opacity: 0.4;
+    transform: translate(-50%, -50%) scale(1.01);
   }
 }
 
@@ -445,7 +439,7 @@ html.is-preloading body {
   border-radius: 50%;
   opacity: 0.24;
   will-change: transform;
-  animation: dj-drift 9s ease-in-out infinite alternate;
+  animation: dj-drift 14s ease-in-out infinite alternate;
 }
 
 .dj-lights .glow.g1 {
@@ -484,7 +478,7 @@ html.is-preloading body {
   border-radius: 3px;
   opacity: 0.5;
   will-change: transform, opacity;
-  animation: dj-sweep 5.6s ease-in-out infinite alternate, dj-strobe 1.8s ease-in-out infinite alternate;
+  animation: dj-sweep 9.5s ease-in-out infinite alternate, dj-strobe 2.4s ease-in-out infinite alternate;
 }
 
 .dj-lights .beam::after {
@@ -509,8 +503,8 @@ html.is-preloading body {
   background: linear-gradient(#00d6ff, rgba(0, 214, 255, 0) 85%);
   --a: -22deg;
   --b: 14deg;
-  animation-duration: 4.7s, 0.938s;
-  animation-delay: -1.3s, -0.234s;
+  animation-duration: 8.2s, 2.2s;
+  animation-delay: -1.3s, -0.4s;
 }
 
 .dj-lights .b3 {
@@ -518,8 +512,8 @@ html.is-preloading body {
   background: linear-gradient(#8c46ff, rgba(140, 70, 255, 0) 85%);
   --a: 22deg;
   --b: -14deg;
-  animation-duration: 5.1s, 0.938s;
-  animation-delay: -2.1s, -0.469s;
+  animation-duration: 9.1s, 2.4s;
+  animation-delay: -2.1s, -0.8s;
 }
 
 .dj-lights .b4 {
@@ -527,8 +521,8 @@ html.is-preloading body {
   background: linear-gradient(#ffd27a, rgba(255, 210, 122, 0) 85%);
   --a: 38deg;
   --b: 6deg;
-  animation-duration: 6.2s, 0.938s;
-  animation-delay: -0.7s, -0.703s;
+  animation-duration: 10.6s, 2.6s;
+  animation-delay: -0.7s, -1.2s;
 }
 
 @keyframes dj-sweep {
@@ -1562,6 +1556,150 @@ button.shop__row:disabled {
   border-radius: 999px;
   border: 1px solid rgba(27, 16, 8, 0.18);
   background: rgba(27, 16, 8, 0.04);
+}
+
+/* ---------- Contact Page Dropdown, Compact Message Box & WhatsApp CTA ---------- */
+@media (min-width: 901px) {
+  .contact-layout {
+    align-items: start !important;
+  }
+
+  .contact-compose form > label:has([name='message']) {
+    flex: 0 0 auto !important;
+  }
+}
+
+.contact-compose textarea[name='message'] {
+  flex: 0 0 auto !important;
+  min-height: 92px !important;
+  height: 98px;
+  max-height: 180px;
+  resize: vertical !important;
+}
+
+.contact-subject-field {
+  margin-bottom: 22px;
+}
+
+.contact-subject-label {
+  display: block;
+  font-size: 13px;
+  color: var(--light, #f4e9d2);
+  margin-bottom: 9px;
+}
+
+.inf-dropdown {
+  position: relative;
+}
+
+.inf-dropdown__trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid #ead7b333;
+  background: #120b07;
+  color: #f4e9d2;
+  font: 400 15px/1.4 'Host Grotesk', sans-serif;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s, background-color 0.2s, box-shadow 0.2s;
+}
+
+.inf-dropdown__trigger:hover,
+.inf-dropdown.is-open .inf-dropdown__trigger {
+  border-color: #d4a55b;
+  background: #170e09;
+}
+
+.inf-dropdown__trigger:focus-visible {
+  outline: 2px solid #d4a55b;
+  outline-offset: 3px;
+}
+
+.inf-dropdown__chev {
+  color: #d4a55b;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+}
+
+.inf-dropdown.is-open .inf-dropdown__chev {
+  transform: rotate(180deg);
+}
+
+.inf-dropdown__menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid rgba(242, 217, 161, 0.35);
+  background: #180f0a;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.72);
+  display: grid;
+  gap: 3px;
+}
+
+.inf-dropdown__opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #e6d7bd;
+  font: 400 14.5px/1.35 'Host Grotesk', sans-serif;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.16s, color 0.16s;
+}
+
+.inf-dropdown__opt:hover,
+.inf-dropdown__opt.is-selected {
+  background: rgba(212, 165, 91, 0.16);
+  color: #f2d9a1;
+}
+
+.inf-dropdown__opt.is-selected {
+  font-weight: 500;
+}
+
+.contact-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  margin-top: auto;
+}
+
+.contact-wa-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 165, 91, 0.45);
+  background: rgba(212, 165, 91, 0.12);
+  color: #f2d9a1;
+  font: 500 13.5px/1 'Host Grotesk', sans-serif;
+  text-decoration: none;
+  transition: border-color 0.2s, background-color 0.2s, transform 0.2s;
+}
+
+.contact-wa-btn:hover {
+  border-color: #f2d9a1;
+  background: rgba(212, 165, 91, 0.22);
+  transform: translateY(-1px);
 }
 
 /* Keep Bento tilt & cartridge responsive without CSS transform transitions fighting per-frame RAF tilt. */

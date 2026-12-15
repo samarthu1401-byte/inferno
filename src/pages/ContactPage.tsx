@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { ChevronDown, Check, MessageCircle } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { PageCurtain, SiteFooter, SiteNav } from '../components/SiteChrome'
 import { API } from '../lib/api'
@@ -23,10 +24,30 @@ export function ContactPage() {
   const [status, setStatus] = useState('')
   const [sending, setSending] = useState(false)
   const [draft, setDraft] = useState('')
+  const [subjectOpen, setSubjectOpen] = useState(false)
+  const dropdownRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     loadSanityEvent().then(setContent).catch(() => undefined)
   }, [])
+
+  useEffect(() => {
+    if (!subjectOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setSubjectOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSubjectOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [subjectOpen])
 
   const settings = content?.siteSettings
   const subjectOptions = settings?.contactSubjects?.length
@@ -82,6 +103,10 @@ export function ContactPage() {
   const igUrl = content?.instagramUrl || content?.siteSettings?.instagramUrl || 'https://www.instagram.com/surya.groups/'
   const phone = content?.siteSettings?.contactPhone || '+91 88844 44652'
   const telHref = `tel:${phone.replace(/[^+\d]/g, '')}`
+  const waDigits = phone.replace(/[^\d]/g, '')
+  const waNumber = waDigits.length === 10 ? `91${waDigits}` : waDigits
+  const waHref = `https://wa.me/${waNumber}?text=${encodeURIComponent('Hi NEW YEAR INFERNO team, I have a question about the upcoming edition.')}`
+  const currentSubjectLabel = subjectOptions.find(opt => opt.value === subject)?.label || subjectOptions[0]?.label || 'A general question'
   const venue = content?.venue || 'The Mirror Room'
   const neighborhood = content?.neighborhood || 'Indiranagar'
   const city = content?.city || 'Bengaluru'
@@ -156,23 +181,51 @@ export function ContactPage() {
                 </label>
               </div>
 
-              <label>
-                {settings?.contactSubjectLabel || 'What is it about?'}
-                <select name="subject" value={subject} onChange={e => setSubject(e.target.value)}>
-                  {subjectOptions.map(opt => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="contact-subject-field">
+                <span className="contact-subject-label">{settings?.contactSubjectLabel || 'What is it about?'}</span>
+                <div className={`inf-dropdown${subjectOpen ? ' is-open' : ''}`} ref={dropdownRef}>
+                  <input type="hidden" name="subject" value={subject} />
+                  <button
+                    type="button"
+                    className="inf-dropdown__trigger"
+                    aria-haspopup="listbox"
+                    aria-expanded={subjectOpen}
+                    onClick={() => setSubjectOpen(o => !o)}
+                  >
+                    <span>{currentSubjectLabel}</span>
+                    <ChevronDown size={16} className="inf-dropdown__chev" aria-hidden="true" />
+                  </button>
+                  {subjectOpen && (
+                    <ul className="inf-dropdown__menu" role="listbox" aria-label={settings?.contactSubjectLabel || 'What is it about?'}>
+                      {subjectOptions.map(opt => {
+                        const selected = opt.value === subject
+                        return (
+                          <li key={opt.value} role="option" aria-selected={selected}>
+                            <button
+                              type="button"
+                              className={`inf-dropdown__opt${selected ? ' is-selected' : ''}`}
+                              onClick={() => {
+                                setSubject(opt.value)
+                                setSubjectOpen(false)
+                              }}
+                            >
+                              <span>{opt.label}</span>
+                              {selected && <Check size={15} aria-hidden="true" />}
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </div>
+              </div>
 
               <label>
                 {settings?.contactMessageLabel || 'Your message'}
                 <textarea
                   name="message"
                   required
-                  rows={5}
+                  rows={3}
                   minLength={5}
                   maxLength={4000}
                   placeholder={settings?.contactMessagePlaceholder || 'Tell us…'}
@@ -241,14 +294,20 @@ export function ContactPage() {
             )}
 
             <section>
-              <h2>{settings?.contactCallHeading || 'Call us'}</h2>
+              <h2>{settings?.contactCallHeading || 'Contact us'}</h2>
               <p className="contact-address">
                 <a href={telHref}>{phone}</a>
               </p>
               <p>{settings?.contactCallDescription || 'For tickets, VIP entry or anything about the night.'}</p>
-              <a className="text-link" href={telHref}>
-                {settings?.contactCallCtaLabel || `Call ${phone.replace(/^\+91\s*/, '')}`}{' '}
-              </a>
+              <div className="contact-actions-row">
+                <a className="text-link" href={telHref}>
+                  {settings?.contactCallCtaLabel || `Call ${phone.replace(/^\+91\s*/, '')}`}{' '}
+                </a>
+                <a className="contact-wa-btn" href={waHref} target="_blank" rel="noopener noreferrer">
+                  <MessageCircle size={15} aria-hidden="true" />
+                  Message us
+                </a>
+              </div>
             </section>
 
             <section>

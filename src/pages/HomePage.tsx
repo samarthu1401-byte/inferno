@@ -10,7 +10,43 @@ import type { SanityEvent } from '../sanity'
 declare global {
   interface Window {
     __INFERNO_EVENT__?: Record<string, unknown>
+    __INFERNO_DATA_READY__?: Promise<void>
   }
+}
+
+function preloadImg(src: string | null | undefined): Promise<void> {
+  if (!src || typeof Image === 'undefined') return Promise.resolve()
+  return new Promise(resolve => {
+    const img = new Image()
+    img.onload = () => resolve()
+    img.onerror = () => resolve()
+    img.src = src
+    if (typeof img.decode === 'function') {
+      img.decode().then(() => resolve(), () => resolve())
+    }
+  })
+}
+
+function ensureHeroDataPreload(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve()
+  if (window.__INFERNO_DATA_READY__) return window.__INFERNO_DATA_READY__
+
+  const work = Promise.all([
+    loadSanityEvent()
+      .then(ev => {
+        const poster = sanityImageUrl(ev?.posterImage, 1080) || ev?.posterUrl || '/edities/new-year-inferno-2026.webp?v=1796712672'
+        const logo = sanityImageUrl(ev?.siteSettings?.logo, 480) || ev?.siteSettings?.logoUrl || '/misc/new-year-inferno-logo.webp'
+        return Promise.all([preloadImg(poster), preloadImg(logo)])
+      })
+      .catch(() => preloadImg('/edities/new-year-inferno-2026.webp?v=1796712672')),
+    loadPublicEvents().catch(() => null),
+  ]).then(() => undefined)
+
+  window.__INFERNO_DATA_READY__ = Promise.race([
+    work,
+    new Promise<void>(resolve => setTimeout(resolve, 2500)),
+  ])
+  return window.__INFERNO_DATA_READY__
 }
 
 const DEFAULT_GALLERY = [
@@ -58,6 +94,9 @@ const LEGACY_TEMPLATE_PARTNER_RE = /extend-your-hair|zoetermeerse|francesca-kook
 const DEFAULT_PARTNERS: Array<{ name: string; logoUrl: string; invertOnDark: boolean; keepTones: boolean }> = []
 
 export function HomePage() {
+  useEffect(() => {
+    ensureHeroDataPreload()
+  }, [])
   useStylesheet('/assets/main-DpVtrRou.css')
   useModuleScript('/assets/main-ASYncNpP.js?v=20261215')
 
