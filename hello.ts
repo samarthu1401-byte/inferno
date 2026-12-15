@@ -772,7 +772,7 @@ async function sendEmail(
   const html = `
   <div style="background:#0e0805;color:#f4e9d2;padding:36px 24px;font-family:Georgia,serif;">
     <div style="max-width:560px;margin:0 auto;background:#150b07;border:1px solid #d4a55b;padding:32px;">
-      ${event.posterUrl ? `<img src="${escapeHtml(event.posterUrl)}" alt="${brandName} event poster" width="496" style="display:block;width:100%;max-width:496px;height:auto;max-height:300px;object-fit:cover;margin:0 auto 24px;border:1px solid rgba(242,217,161,0.22);" />` : ''}
+      ${event.posterUrl ? `<img src="${escapeHtml(event.posterUrl)}" alt="${brandName} event poster" width="560" style="display:block;width:100%;max-width:560px;height:auto;margin:0 auto 24px;border:1px solid rgba(242,217,161,0.22);" />` : ''}
       <p style="margin:0 0 8px;font:600 11px/1.4 Arial,sans-serif;letter-spacing:0.24em;color:#d4a55b;text-transform:uppercase;">${organizerName} PRESENTS</p>
       <h1 style="margin:0 0 6px;font:600 28px/1.15 Georgia,serif;color:#f2d9a1;">${brandName}</h1>
       <p style="margin:0 0 24px;font:italic 15px/1.4 Georgia,serif;color:#baa98c;">${editionSubtitle}</p>
@@ -783,7 +783,7 @@ async function sendEmail(
         <p style="margin:0 0 12px;font-size:18px;font-weight:700;color:#f2d9a1;font-family:monospace;">${passNumbers.map(escapeHtml).join(' · ')}</p>
         <p style="margin:0;font-size:13px;color:#baa98c;">${eventDateTime}<br/>${venueLine} · ${ageRestriction}</p>
       </div>
-      <p style="margin:0;font:400 13px/1.6 Arial,sans-serif;color:#baa98c;">Your QR-coded luxury PDF pass${passNumbers.length > 1 ? 'es are' : ' is'} attached to this email. Present ${passNumbers.length > 1 ? 'them' : 'it'} at the gate on your phone or printed.</p>
+      <p style="margin:0;font:400 13px/1.6 Arial,sans-serif;color:#baa98c;">Your Ticket is attached to this email. Present it at the gate on your phone or printed.</p>
     </div>
   </div>`
   await smtpTransport.sendMail({
@@ -791,7 +791,7 @@ async function sendEmail(
     to: ticket.email,
     subject: `Your NEW YEAR INFERNO Pass · ${passNumbers[0]}`,
     html,
-    text: `Hi ${ticket.name}, your ${countLabel} pass is confirmed. Ticket number${passNumbers.length > 1 ? 's' : ''}: ${passNumbers.join(', ')}. Your QR-coded PDF pass${passNumbers.length > 1 ? 'es are' : ' is'} attached.`,
+    text: `Hi ${ticket.name}, your ${countLabel} pass is confirmed. Ticket number${passNumbers.length > 1 ? 's' : ''}: ${passNumbers.join(', ')}. Your Ticket is attached to this email. Present it at the gate on your phone or printed.`,
     attachments: pdfs.map(p => ({
       filename: p.filename,
       content: Buffer.from(p.content),

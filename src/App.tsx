@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 import './styles/inferno-theme.css'
 import { HomePage } from './pages/HomePage'
+import { LegalPage } from './pages/LegalPage'
 
 const AdminPortal = lazy(() => import('./pages/AdminPortal').then(m => ({ default: m.AdminPortal })))
 const StaffPortal = lazy(() => import('./pages/StaffPortal').then(m => ({ default: m.StaffPortal })))
@@ -46,6 +47,9 @@ export default function App() {
       </Suspense>
     )
   }
+  if (path === '/terms' || path === '/terms.html') return <LegalPage kind="terms" />
+  if (path === '/privacy' || path === '/privacy.html') return <LegalPage kind="privacy" />
+  if (path === '/refund' || path === '/refund.html') return <LegalPage kind="refund" />
 
   return <HomePage />
 }

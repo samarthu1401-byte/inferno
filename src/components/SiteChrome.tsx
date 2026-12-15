@@ -345,6 +345,7 @@ export function SiteFooter({ isHome = false, activePage = 'home', event }: Foote
               <a href="https://vebgenix.com" target="_blank" rel="noopener">
                 vebgenix.com
               </a>
+              {' · '}<a href="/terms.html">Terms</a>{' · '}<a href="/privacy.html">Privacy</a>{' · '}<a href="/refund.html">Refunds</a>
             </p>
             {!isHome && (
               <p className="legal legal-credit">
