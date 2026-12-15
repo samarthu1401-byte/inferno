@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { API } from '../lib/api'
+
+type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> }
 
 type Props = {
   role: 'admin' | 'staff'
@@ -8,6 +10,37 @@ type Props = {
 }
 
 export function PortalAuth({ role, children }: Props) {
+  const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null)
+  const [installed, setInstalled] = useState(false)
+
+  useEffect(() => {
+    const manifest = document.querySelector<HTMLLinkElement>('link[rel="manifest"]') || document.createElement('link')
+    manifest.rel = 'manifest'
+    manifest.href = role === 'admin' ? '/admin-manifest.json' : '/staff-manifest.json'
+    document.head.appendChild(manifest)
+    document.title = role === 'admin' ? 'Inferno Admin' : 'Inferno Staff'
+    const onInstallAvailable = (event: Event) => {
+      event.preventDefault()
+      setInstallPrompt(event as InstallPrompt)
+    }
+    const onInstalled = () => { setInstalled(true); setInstallPrompt(null) }
+    window.addEventListener('beforeinstallprompt', onInstallAvailable)
+    window.addEventListener('appinstalled', onInstalled)
+    setInstalled(window.matchMedia('(display-mode: standalone)').matches)
+    return () => {
+      manifest.remove()
+      window.removeEventListener('beforeinstallprompt', onInstallAvailable)
+      window.removeEventListener('appinstalled', onInstalled)
+    }
+  }, [role])
+
+  const installApp = async () => {
+    if (!installPrompt) return
+    await installPrompt.prompt()
+    await installPrompt.userChoice
+    setInstallPrompt(null)
+  }
+
   const storageKey = `inferno-${role}-token`
   const nameKey = `inferno-${role}-name`
 
@@ -75,6 +108,11 @@ export function PortalAuth({ role, children }: Props) {
 
         <div className="inf-auth-shell">
           <form className="inf-auth-card" onSubmit={login}>
+            {!installed && installPrompt && (
+              <button type="button" className="inf-btn-gold" onClick={installApp} style={{ width: '100%', marginBottom: 18 }}>
+                Install Inferno {role === 'admin' ? 'Admin' : 'Staff'} App
+              </button>
+            )}
             <p className="inf-eyebrow">NEW YEAR INFERNO · {role.toUpperCase()} ACCESS</p>
             <div className="inf-portal-hero">
               <h1 style={{ fontSize: 'clamp(42px, 8vw, 56px)', marginBottom: 10 }}>

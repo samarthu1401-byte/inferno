@@ -1,0 +1,12 @@
+{
+  "name": "Inferno Staff",
+  "short_name": "Inferno Staff",
+  "start_url": "/staff",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0e0805",
+  "theme_color": "#0e0805",
+  "icons": [
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
