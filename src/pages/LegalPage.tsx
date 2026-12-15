@@ -211,6 +211,14 @@ export function LegalPage({ kind }: { kind: LegalKind }) {
       ? eventData?.siteSettings?.legalPrivacyContent
       : eventData?.siteSettings?.legalRefundContent
   const policyUpdated = eventData?.siteSettings?.legalLastUpdated || 'December 15, 2026'
+  const cmsHighlights = kind === 'terms'
+    ? eventData?.siteSettings?.legalTermsHighlights
+    : kind === 'privacy'
+      ? eventData?.siteSettings?.legalPrivacyHighlights
+      : eventData?.siteSettings?.legalRefundHighlights
+  const highlights = cmsHighlights?.trim() ? cmsHighlights.split('\n').map(item => item.trim()).filter(Boolean) : page.highlights
+  const atAGlanceLabel = eventData?.siteSettings?.legalAtAGlanceLabel || 'At a glance'
+  const sectionsLabel = eventData?.siteSettings?.legalSectionsLabel || 'Sections'
   const cmsSections = cmsContent?.trim() ? (() => {
     const parsed: Array<[string, string[]]> = []
     for (const line of cmsContent.trim().split('\n')) {
@@ -276,9 +284,9 @@ export function LegalPage({ kind }: { kind: LegalKind }) {
         <div className="legal-grid">
           <aside className="legal-aside">
             <div className="legal-panel legal-highlights">
-              <p className="legal-panel__kicker">At a glance</p>
+              <p className="legal-panel__kicker">{atAGlanceLabel}</p>
               <ul>
-                {page.highlights.map(item => (
+                {highlights.map(item => (
                   <li key={item}>
                     <CheckCircle2 size={15} aria-hidden="true" />
                     <span>{item}</span>
@@ -288,7 +296,7 @@ export function LegalPage({ kind }: { kind: LegalKind }) {
             </div>
 
             <nav className="legal-panel legal-toc" aria-label="On this page">
-              <p className="legal-panel__kicker">Sections</p>
+              <p className="legal-panel__kicker">{sectionsLabel}</p>
               <ol>
                 {sections.map(([heading], index) => (
                   <li key={heading}>

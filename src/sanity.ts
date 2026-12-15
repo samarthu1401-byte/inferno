@@ -228,6 +228,11 @@ export type SanitySiteSettings = {
   legalPrivacyContent?: string
   legalRefundContent?: string
   legalLastUpdated?: string
+  legalAtAGlanceLabel?: string
+  legalSectionsLabel?: string
+  legalTermsHighlights?: string
+  legalPrivacyHighlights?: string
+  legalRefundHighlights?: string
 }
 
 export type SanityEvent = {
