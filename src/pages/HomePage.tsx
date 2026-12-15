@@ -94,18 +94,11 @@ const LEGACY_TEMPLATE_PARTNER_RE = /extend-your-hair|zoetermeerse|francesca-kook
 const DEFAULT_PARTNERS: Array<{ name: string; logoUrl: string; invertOnDark: boolean; keepTones: boolean }> = []
 
 export function HomePage() {
-  const enableDesktopScene =
-    typeof window !== 'undefined' &&
-    !window.matchMedia('(max-width: 900px), (pointer: coarse)').matches
-
   useEffect(() => {
     ensureHeroDataPreload()
   }, [])
   useStylesheet('/assets/main-DpVtrRou.css')
-  // The scene bundle creates several full-viewport WebGL canvases and a
-  // smooth-scroll loop. On touch/mobile screens the fallback artwork is
-  // intentionally used instead so native scrolling stays responsive.
-  useModuleScript(enableDesktopScene ? '/assets/main-ASYncNpP.js?v=1796712672' : null)
+  useModuleScript('/assets/main-ASYncNpP.js?v=1796712672')
 
   const [content, setContent] = useState<SanityEvent | null>(null)
   const [liveTickets, setLiveTickets] = useState<TicketOption[] | null>(null)
