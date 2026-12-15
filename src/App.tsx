@@ -25,7 +25,7 @@ export default function App() {
       </Suspense>
     )
   }
-  if (path === '/edities' || path === '/edities.html') {
+  if (path === '/edities' || path === '/edities.html' || path === '/editions' || path === '/editions.html') {
     return (
       <Suspense fallback={null}>
         <EditionsPage />

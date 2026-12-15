@@ -94,11 +94,18 @@ const LEGACY_TEMPLATE_PARTNER_RE = /extend-your-hair|zoetermeerse|francesca-kook
 const DEFAULT_PARTNERS: Array<{ name: string; logoUrl: string; invertOnDark: boolean; keepTones: boolean }> = []
 
 export function HomePage() {
+  const enableDesktopScene =
+    typeof window !== 'undefined' &&
+    !window.matchMedia('(max-width: 900px), (pointer: coarse)').matches
+
   useEffect(() => {
     ensureHeroDataPreload()
   }, [])
   useStylesheet('/assets/main-DpVtrRou.css')
-  useModuleScript('/assets/main-ASYncNpP.js?v=20261215')
+  // The scene bundle creates several full-viewport WebGL canvases and a
+  // smooth-scroll loop. On touch/mobile screens the fallback artwork is
+  // intentionally used instead so native scrolling stays responsive.
+  useModuleScript(enableDesktopScene ? '/assets/main-ASYncNpP.js?v=1796712672' : null)
 
   const [content, setContent] = useState<SanityEvent | null>(null)
   const [liveTickets, setLiveTickets] = useState<TicketOption[] | null>(null)
@@ -187,23 +194,14 @@ export function HomePage() {
     const readTy = (el: HTMLElement | null): number => {
       if (!el) return 0
       const inlineTf = el.style.transform
-      if (inlineTf) {
-        if (inlineTf === 'none') return 0
-        if (!inlineTf.includes('%')) {
-          try {
-            return Math.abs(new DOMMatrix(inlineTf).m42)
-          } catch {
-            // fall through to computed transform
-          }
-        }
+      if (!inlineTf) return cutHeight
+      if (inlineTf === 'none') return 0
+      if (inlineTf.includes('%')) {
+        const pct = /translate(?:Y|3d)\([^)]*?([-\d.]+)%/.exec(inlineTf)
+        return pct ? (Math.abs(parseFloat(pct[1])) / 100) * cutHeight : cutHeight
       }
-      const csTf = getComputedStyle(el).transform
-      if (!csTf || csTf === 'none') return 0
-      try {
-        return Math.abs(new DOMMatrix(csTf).m42)
-      } catch {
-        return 0
-      }
+      const px = /translate(?:3d)?\([^,]*,\s*([-\d.]+)px|translateY\(([-\d.]+)px/.exec(inlineTf)
+      return px ? Math.abs(parseFloat(px[1] || px[2] || '0')) : 0
     }
 
     const sync = () => {
