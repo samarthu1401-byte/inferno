@@ -12,6 +12,7 @@ type Props = {
 export function PortalAuth({ role, children }: Props) {
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null)
   const [installed, setInstalled] = useState(false)
+  const [installHelp, setInstallHelp] = useState(false)
 
   useEffect(() => {
     const manifest = document.querySelector<HTMLLinkElement>('link[rel="manifest"]') || document.createElement('link')
@@ -35,7 +36,10 @@ export function PortalAuth({ role, children }: Props) {
   }, [role])
 
   const installApp = async () => {
-    if (!installPrompt) return
+    if (!installPrompt) {
+      setInstallHelp(true)
+      return
+    }
     await installPrompt.prompt()
     await installPrompt.userChoice
     setInstallPrompt(null)
@@ -108,10 +112,15 @@ export function PortalAuth({ role, children }: Props) {
 
         <div className="inf-auth-shell">
           <form className="inf-auth-card" onSubmit={login}>
-            {!installed && installPrompt && (
+            {!installed && (
               <button type="button" className="inf-btn-gold" onClick={installApp} style={{ width: '100%', marginBottom: 18 }}>
                 Install Inferno {role === 'admin' ? 'Admin' : 'Staff'} App
               </button>
+            )}
+            {!installed && installHelp && (
+              <p className="inf-status-msg" style={{ marginTop: -8, marginBottom: 18 }}>
+                In Chrome, tap ⋮ (top right), then choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+              </p>
             )}
             <p className="inf-eyebrow">NEW YEAR INFERNO · {role.toUpperCase()} ACCESS</p>
             <div className="inf-portal-hero">
