@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CheckCircle2, Download, ExternalLink, X } from 'lucide-react'
 import { CheckoutModal } from '../components/CheckoutModal'
 import { SiteFooter, SiteNav } from '../components/SiteChrome'
 import { API, DEFAULT_TICKETS, formatINR, loadPublicEvents } from '../lib/api'
@@ -107,6 +108,7 @@ export function HomePage() {
   const paymentSuccess = paymentParams.get('payment') === 'success'
   const paymentProcessing = paymentParams.get('payment') === 'processing'
   const processingOrderId = paymentParams.get('orderId')
+  const paymentEmail = paymentParams.get('email') || ''
   const paidTicketNumber = paymentParams.get('ticketNumber')
   const paidDownloadUrl = paymentParams.get('downloadUrl')
   const [paymentMessage, setPaymentMessage] = useState('Confirming your payment…')
@@ -125,6 +127,7 @@ export function HomePage() {
           const next = new URL(window.location.href)
           next.searchParams.set('payment', 'success')
           next.searchParams.set('ticketNumber', status.ticketNumber)
+          if (paymentEmail) next.searchParams.set('email', paymentEmail)
           next.searchParams.set('downloadUrl', status.downloadUrl.startsWith('http') ? status.downloadUrl : `${API}${status.downloadUrl}`)
           window.location.replace(next.toString())
           return
@@ -137,7 +140,7 @@ export function HomePage() {
     }
     check()
     return () => { cancelled = true }
-  }, [paymentProcessing, processingOrderId])
+  }, [paymentProcessing, processingOrderId, paymentEmail])
 
   useEffect(() => {
     if (!paymentSuccess || !paidDownloadUrl || !paidTicketNumber) return
@@ -490,16 +493,22 @@ export function HomePage() {
   return (
     <>
       {paymentSuccess && (
-        <div className="inf-payment-success" role="dialog" aria-modal="true" aria-labelledby="inf-payment-success-title">
-          <div className="inf-payment-success__card">
-            <button className="inf-payment-success__close" type="button" aria-label="Close payment confirmation" onClick={() => window.history.replaceState({}, '', window.location.pathname)}>×</button>
-            <div className="inf-payment-success__icon">✓</div>
-            <p className="inf-payment-success__kicker">PAYMENT SUCCESSFUL</p>
-            <h1 id="inf-payment-success-title">Your night is confirmed.</h1>
-            <p>Your ticket is ready. We’ve also sent the QR PDF to your email.</p>
-            {paidTicketNumber && <p className="inf-payment-success__ticket">Ticket <strong>{paidTicketNumber}</strong></p>}
-            {paidDownloadUrl && <a className="inf-btn-gold" href={paidDownloadUrl} download>Download ticket PDF <span>↗</span></a>}
-            <a className="inf-payment-success__home" href={window.location.pathname}>Continue to New Year Inferno</a>
+        <div className="inf-payment-success inf-checkout-modal" role="dialog" aria-modal="true" aria-labelledby="inf-payment-success-title">
+          <div className="inf-checkout-shell inf-payment-success__card">
+            <button className="inf-close" type="button" aria-label="Close payment confirmation" onClick={() => window.history.replaceState({}, '', window.location.pathname)}><X size={18} /></button>
+            <div className="inf-modal-heading"><span>NEW YEAR INFERNO · OFFICIAL PASS</span><h1 id="inf-payment-success-title">Pass <em>confirmed.</em></h1></div>
+            <div className="inf-issued-banner"><CheckCircle2 size={22} /><div><strong>Payment successful</strong><small>1 × Ticket · {paymentEmail ? `Sent to ${paymentEmail}` : 'QR PDF ready'}</small></div></div>
+            <div className="inf-issued-list">
+              <div className="inf-issued-card">
+                <div><span className="inf-eyebrow">PASS NUMBER</span><strong>{paidTicketNumber}</strong></div>
+                <div className="inf-issued-actions">
+                  {paidDownloadUrl && <a className="inf-btn-gold" href={paidDownloadUrl} download={`${paidTicketNumber}.pdf`}><Download size={15} /> DOWNLOAD PDF</a>}
+                  {paidDownloadUrl && <a className="inf-btn-outline" href={`${paidDownloadUrl}&inline=1`} target="_blank" rel="noopener" title="Open PDF in new tab"><ExternalLink size={14} /></a>}
+                </div>
+              </div>
+            </div>
+            <button type="button" className="inf-btn-outline" style={{ width: '100%' }} onClick={() => window.history.replaceState({}, '', window.location.pathname)}>DONE</button>
+            <p className="inf-status-msg is-success">Confirmed! Your QR PDF pass is ready below{paymentEmail ? ` and emailed to ${paymentEmail}.` : ' and emailed to you.'}</p>
           </div>
         </div>
       )}
