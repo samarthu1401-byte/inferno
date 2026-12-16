@@ -1283,6 +1283,9 @@ button.shop__row:disabled {
 .inf-payment-success__ticket strong { color: #d4a55b; }
 .inf-payment-success__card .inf-btn-gold { display: inline-flex; margin-top: 8px; }
 .inf-payment-success__home { display: block; margin-top: 18px; color: #d4a55b; font-size: 14px; }
+.inf-payment-success__spinner { width: 46px; height: 46px; margin: 0 auto 22px; border: 3px solid rgba(212,165,91,.25); border-top-color: #d4a55b; border-radius: 50%; animation: inf-payment-spin .9s linear infinite; }
+.inf-payment-success__small { font-size: 13px; opacity: .68; }
+@keyframes inf-payment-spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 560px) {
   .inf-checkout {

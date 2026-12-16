@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CheckoutModal } from '../components/CheckoutModal'
 import { SiteFooter, SiteNav } from '../components/SiteChrome'
-import { DEFAULT_TICKETS, formatINR, loadPublicEvents } from '../lib/api'
+import { API, DEFAULT_TICKETS, formatINR, loadPublicEvents } from '../lib/api'
 import type { TicketOption } from '../lib/api'
 import { useModuleScript, useStylesheet } from '../lib/useStylesheet'
 import { loadSanityEvent, sanityImageUrl } from '../sanity'
@@ -105,8 +105,39 @@ export function HomePage() {
   const [selectedTicket, setSelectedTicket] = useState<TicketOption | null>(null)
   const paymentParams = new URLSearchParams(window.location.search)
   const paymentSuccess = paymentParams.get('payment') === 'success'
+  const paymentProcessing = paymentParams.get('payment') === 'processing'
+  const processingOrderId = paymentParams.get('orderId')
   const paidTicketNumber = paymentParams.get('ticketNumber')
   const paidDownloadUrl = paymentParams.get('downloadUrl')
+  const [paymentMessage, setPaymentMessage] = useState('Confirming your payment…')
+
+  useEffect(() => {
+    if (!paymentProcessing || !processingOrderId) return
+    let cancelled = false
+    let attempts = 0
+    const check = async () => {
+      if (cancelled) return
+      attempts += 1
+      try {
+        const response = await fetch(`${API}/orders/status?orderId=${encodeURIComponent(processingOrderId)}`, { cache: 'no-store' })
+        const status = await response.json()
+        if (status.status === 'paid' && status.ticketNumber && status.downloadUrl) {
+          const next = new URL(window.location.href)
+          next.searchParams.set('payment', 'success')
+          next.searchParams.set('ticketNumber', status.ticketNumber)
+          next.searchParams.set('downloadUrl', status.downloadUrl.startsWith('http') ? status.downloadUrl : `${API}${status.downloadUrl}`)
+          window.location.replace(next.toString())
+          return
+        }
+        setPaymentMessage(attempts < 30 ? 'Payment received. Preparing your QR ticket…' : 'Payment is still being confirmed. Please check your email shortly.')
+      } catch {
+        setPaymentMessage('Payment received. Preparing your QR ticket…')
+      }
+      if (!cancelled && attempts < 30) window.setTimeout(check, 1500)
+    }
+    check()
+    return () => { cancelled = true }
+  }, [paymentProcessing, processingOrderId])
 
   useEffect(() => {
     window.__INFERNO_EVENT__ = {
@@ -451,6 +482,17 @@ export function HomePage() {
             {paidTicketNumber && <p className="inf-payment-success__ticket">Ticket <strong>{paidTicketNumber}</strong></p>}
             {paidDownloadUrl && <a className="inf-btn-gold" href={paidDownloadUrl} download>Download ticket PDF <span>↗</span></a>}
             <a className="inf-payment-success__home" href={window.location.pathname}>Continue to New Year Inferno</a>
+          </div>
+        </div>
+      )}
+      {paymentProcessing && (
+        <div className="inf-payment-success" role="status" aria-live="polite">
+          <div className="inf-payment-success__card">
+            <div className="inf-payment-success__spinner" aria-hidden="true" />
+            <p className="inf-payment-success__kicker">PAYMENT RECEIVED</p>
+            <h1>Preparing your ticket.</h1>
+            <p>{paymentMessage}</p>
+            <p className="inf-payment-success__small">You can stay on this page. Your QR PDF will appear automatically when it is ready.</p>
           </div>
         </div>
       )}
