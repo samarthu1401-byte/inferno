@@ -140,6 +140,24 @@ export function HomePage() {
   }, [paymentProcessing, processingOrderId])
 
   useEffect(() => {
+    if (!paymentSuccess || !paidDownloadUrl || !paidTicketNumber) return
+    const marker = `inferno-auto-download:${paidTicketNumber}`
+    if (window.sessionStorage.getItem(marker)) return
+    window.sessionStorage.setItem(marker, '1')
+    const timer = window.setTimeout(() => {
+      const link = document.createElement('a')
+      link.href = paidDownloadUrl
+      link.download = `${paidTicketNumber}.pdf`
+      link.target = '_blank'
+      link.rel = 'noopener'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+    }, 500)
+    return () => window.clearTimeout(timer)
+  }, [paymentSuccess, paidDownloadUrl, paidTicketNumber])
+
+  useEffect(() => {
     window.__INFERNO_EVENT__ = {
       title: 'NEW YEAR INFERNO – New Year’s Eve 2026',
       shortTitle: 'Inferno',
