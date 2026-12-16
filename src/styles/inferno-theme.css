@@ -1228,6 +1228,62 @@ button.shop__row:disabled {
   color: #86efac;
 }
 
+.inf-payment-success {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(12, 7, 4, .82);
+  backdrop-filter: blur(14px);
+}
+
+.inf-payment-success__card {
+  position: relative;
+  width: min(100%, 520px);
+  padding: clamp(28px, 6vw, 56px);
+  text-align: center;
+  color: #f7e5c0;
+  background: linear-gradient(145deg, #24150d, #0e0805);
+  border: 1px solid rgba(212, 165, 91, .55);
+  border-radius: 24px;
+  box-shadow: 0 24px 90px rgba(0, 0, 0, .55), 0 0 60px rgba(212, 165, 91, .12);
+}
+
+.inf-payment-success__close {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  border: 0;
+  background: transparent;
+  color: #d4a55b;
+  font-size: 28px;
+  cursor: pointer;
+}
+
+.inf-payment-success__icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 20px;
+  border: 1px solid #d4a55b;
+  border-radius: 50%;
+  color: #0e0805;
+  background: #d4a55b;
+  font-size: 34px;
+  font-weight: 800;
+}
+
+.inf-payment-success__kicker { color: #d4a55b; letter-spacing: .16em; font-size: 12px; font-weight: 700; }
+.inf-payment-success__card h1 { margin: 10px 0 12px; color: #f7e5c0; }
+.inf-payment-success__card p { color: rgba(247, 229, 192, .78); }
+.inf-payment-success__ticket { margin: 22px 0; }
+.inf-payment-success__ticket strong { color: #d4a55b; }
+.inf-payment-success__card .inf-btn-gold { display: inline-flex; margin-top: 8px; }
+.inf-payment-success__home { display: block; margin-top: 18px; color: #d4a55b; font-size: 14px; }
+
 @media (max-width: 560px) {
   .inf-checkout {
     padding: 26px 18px 22px;

@@ -103,6 +103,10 @@ export function HomePage() {
   const [content, setContent] = useState<SanityEvent | null>(null)
   const [liveTickets, setLiveTickets] = useState<TicketOption[] | null>(null)
   const [selectedTicket, setSelectedTicket] = useState<TicketOption | null>(null)
+  const paymentParams = new URLSearchParams(window.location.search)
+  const paymentSuccess = paymentParams.get('payment') === 'success'
+  const paidTicketNumber = paymentParams.get('ticketNumber')
+  const paidDownloadUrl = paymentParams.get('downloadUrl')
 
   useEffect(() => {
     window.__INFERNO_EVENT__ = {
@@ -436,6 +440,20 @@ export function HomePage() {
 
   return (
     <>
+      {paymentSuccess && (
+        <div className="inf-payment-success" role="dialog" aria-modal="true" aria-labelledby="inf-payment-success-title">
+          <div className="inf-payment-success__card">
+            <button className="inf-payment-success__close" type="button" aria-label="Close payment confirmation" onClick={() => window.history.replaceState({}, '', window.location.pathname)}>×</button>
+            <div className="inf-payment-success__icon">✓</div>
+            <p className="inf-payment-success__kicker">PAYMENT SUCCESSFUL</p>
+            <h1 id="inf-payment-success-title">Your night is confirmed.</h1>
+            <p>Your ticket is ready. We’ve also sent the QR PDF to your email.</p>
+            {paidTicketNumber && <p className="inf-payment-success__ticket">Ticket <strong>{paidTicketNumber}</strong></p>}
+            {paidDownloadUrl && <a className="inf-btn-gold" href={paidDownloadUrl} download>Download ticket PDF <span>↗</span></a>}
+            <a className="inf-payment-success__home" href={window.location.pathname}>Continue to New Year Inferno</a>
+          </div>
+        </div>
+      )}
       <div className="preloader" role="status">
         <div className="preloader__inner">
           <span className="preloader__mark" aria-hidden="true">
