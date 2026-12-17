@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, Download, ExternalLink, X } from 'lucide-react'
 import { CheckoutModal } from '../components/CheckoutModal'
+import { PaymentReturnOverlay } from '../components/PaymentReturnOverlay'
 import { SiteFooter, SiteNav } from '../components/SiteChrome'
-import { API, DEFAULT_TICKETS, formatINR, loadPublicEvents } from '../lib/api'
+import { DEFAULT_TICKETS, formatINR, loadPublicEvents } from '../lib/api'
 import type { TicketOption } from '../lib/api'
 import { useModuleScript, useStylesheet } from '../lib/useStylesheet'
 import { loadSanityEvent, sanityImageUrl } from '../sanity'
@@ -104,61 +104,6 @@ export function HomePage() {
   const [content, setContent] = useState<SanityEvent | null>(null)
   const [liveTickets, setLiveTickets] = useState<TicketOption[] | null>(null)
   const [selectedTicket, setSelectedTicket] = useState<TicketOption | null>(null)
-  const paymentParams = new URLSearchParams(window.location.search)
-  const paymentSuccess = paymentParams.get('payment') === 'success'
-  const paymentProcessing = paymentParams.get('payment') === 'processing'
-  const processingOrderId = paymentParams.get('orderId')
-  const paymentEmail = paymentParams.get('email') || ''
-  const paidTicketNumber = paymentParams.get('ticketNumber')
-  const paidDownloadUrl = paymentParams.get('downloadUrl')
-  const [paymentMessage, setPaymentMessage] = useState('Confirming your payment…')
-
-  useEffect(() => {
-    if (!paymentProcessing || !processingOrderId) return
-    let cancelled = false
-    let attempts = 0
-    const check = async () => {
-      if (cancelled) return
-      attempts += 1
-      try {
-        const response = await fetch(`${API}/orders/status?orderId=${encodeURIComponent(processingOrderId)}`, { cache: 'no-store' })
-        const status = await response.json()
-        if (status.status === 'paid' && status.ticketNumber && status.downloadUrl) {
-          const next = new URL(window.location.href)
-          next.searchParams.set('payment', 'success')
-          next.searchParams.set('ticketNumber', status.ticketNumber)
-          if (paymentEmail) next.searchParams.set('email', paymentEmail)
-          next.searchParams.set('downloadUrl', status.downloadUrl.startsWith('http') ? status.downloadUrl : `${API}${status.downloadUrl}`)
-          window.location.replace(next.toString())
-          return
-        }
-        setPaymentMessage(attempts < 30 ? 'Payment received. Preparing your QR ticket…' : 'Payment is still being confirmed. Please check your email shortly.')
-      } catch {
-        setPaymentMessage('Payment received. Preparing your QR ticket…')
-      }
-      if (!cancelled && attempts < 30) window.setTimeout(check, 1500)
-    }
-    check()
-    return () => { cancelled = true }
-  }, [paymentProcessing, processingOrderId, paymentEmail])
-
-  useEffect(() => {
-    if (!paymentSuccess || !paidDownloadUrl || !paidTicketNumber) return
-    const marker = `inferno-auto-download:${paidTicketNumber}`
-    if (window.sessionStorage.getItem(marker)) return
-    window.sessionStorage.setItem(marker, '1')
-    const timer = window.setTimeout(() => {
-      const link = document.createElement('a')
-      link.href = paidDownloadUrl
-      link.download = `${paidTicketNumber}.pdf`
-      link.target = '_blank'
-      link.rel = 'noopener'
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-    }, 500)
-    return () => window.clearTimeout(timer)
-  }, [paymentSuccess, paidDownloadUrl, paidTicketNumber])
 
   useEffect(() => {
     window.__INFERNO_EVENT__ = {
@@ -492,37 +437,7 @@ export function HomePage() {
 
   return (
     <>
-      {paymentSuccess && (
-        <div className="inf-payment-success inf-checkout-modal" role="dialog" aria-modal="true" aria-labelledby="inf-payment-success-title">
-          <div className="inf-checkout-shell inf-payment-success__card">
-            <button className="inf-close" type="button" aria-label="Close payment confirmation" onClick={() => window.history.replaceState({}, '', window.location.pathname)}><X size={18} /></button>
-            <div className="inf-modal-heading"><span>NEW YEAR INFERNO · OFFICIAL PASS</span><h1 id="inf-payment-success-title">Pass <em>confirmed.</em></h1></div>
-            <div className="inf-issued-banner"><CheckCircle2 size={22} /><div><strong>Payment successful</strong><small>1 × Ticket · {paymentEmail ? `Sent to ${paymentEmail}` : 'QR PDF ready'}</small></div></div>
-            <div className="inf-issued-list">
-              <div className="inf-issued-card">
-                <div><span className="inf-eyebrow">PASS NUMBER</span><strong>{paidTicketNumber}</strong></div>
-                <div className="inf-issued-actions">
-                  {paidDownloadUrl && <a className="inf-btn-gold" href={paidDownloadUrl} download={`${paidTicketNumber}.pdf`}><Download size={15} /> DOWNLOAD PDF</a>}
-                  {paidDownloadUrl && <a className="inf-btn-outline" href={`${paidDownloadUrl}&inline=1`} target="_blank" rel="noopener" title="Open PDF in new tab"><ExternalLink size={14} /></a>}
-                </div>
-              </div>
-            </div>
-            <button type="button" className="inf-btn-outline" style={{ width: '100%' }} onClick={() => window.history.replaceState({}, '', window.location.pathname)}>DONE</button>
-            <p className="inf-status-msg is-success">Confirmed! Your QR PDF pass is ready below{paymentEmail ? ` and emailed to ${paymentEmail}.` : ' and emailed to you.'}</p>
-          </div>
-        </div>
-      )}
-      {paymentProcessing && (
-        <div className="inf-payment-success" role="status" aria-live="polite">
-          <div className="inf-payment-success__card">
-            <div className="inf-payment-success__spinner" aria-hidden="true" />
-            <p className="inf-payment-success__kicker">PAYMENT RECEIVED</p>
-            <h1>Preparing your ticket.</h1>
-            <p>{paymentMessage}</p>
-            <p className="inf-payment-success__small">You can stay on this page. Your QR PDF will appear automatically when it is ready.</p>
-          </div>
-        </div>
-      )}
+      <PaymentReturnOverlay formConfig={content?.checkoutForm} />
       <div className="preloader" role="status">
         <div className="preloader__inner">
           <span className="preloader__mark" aria-hidden="true">

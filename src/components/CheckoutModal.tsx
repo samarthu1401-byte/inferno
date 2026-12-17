@@ -1,9 +1,12 @@
-import { CheckCircle2, Download, ExternalLink, Minus, Plus, ShieldCheck } from 'lucide-react'
+import { Minus, Plus, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { API, formatINR } from '../lib/api'
 import type { TicketOption } from '../lib/api'
 import type { SanityCheckoutFormConfig, SanityEvent } from '../sanity'
+import { IssuedPassesView } from './IssuedPassesView'
+import { resolveDownloadUrl, triggerPdfDownload } from '../lib/passes'
+import type { IssuedPass } from '../lib/passes'
 
 type Customer = {
   name: string
@@ -11,11 +14,6 @@ type Customer = {
   mobile: string
   gender: string
   city: string
-}
-
-type IssuedPass = {
-  ticketNumber: string
-  downloadUrl: string
 }
 
 type Props = {
@@ -65,6 +63,22 @@ function loadRazorpayScript(): Promise<void> {
   return razorpayPromise
 }
 
+let cashfreePromise: Promise<void> | null = null
+function loadCashfreeScript(): Promise<void> {
+  if (typeof window !== 'undefined' && window.Cashfree) return Promise.resolve()
+  if (!cashfreePromise) {
+    cashfreePromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script')
+      s.src = 'https://sdk.cashfree.com/js/v3/cashfree.js'
+      s.async = true
+      s.onload = () => resolve()
+      s.onerror = () => { cashfreePromise = null; reject(new Error('Failed to load Cashfree checkout')) }
+      document.head.appendChild(s)
+    })
+  }
+  return cashfreePromise
+}
+
 function getEventCalendarDate(value?: string): { year: number; month: number; day: number } {
   const date = value ? new Date(value) : new Date('2026-12-31T19:00:00+05:30')
   const safeDate = Number.isNaN(date.getTime()) ? new Date('2026-12-31T19:00:00+05:30') : date
@@ -84,20 +98,6 @@ function calcAgeAtEvent(year: number, month: number, day: number, eventDate: { y
     age -= 1
   }
   return age
-}
-
-function triggerPdfDownload(url: string, filename: string) {
-  try {
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    a.rel = 'noopener'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-  } catch {
-    // User can still tap the Download PDF button directly
-  }
 }
 
 export function CheckoutModal({ option, formConfig, event: eventData, close }: Props) {
@@ -160,20 +160,19 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
     const list: IssuedPass[] = payload.tickets?.length
       ? payload.tickets.map(t => ({
           ticketNumber: t.ticketNumber,
-          downloadUrl: `${API}${t.downloadUrl}`,
+          downloadUrl: resolveDownloadUrl(t.downloadUrl),
         }))
       : payload.downloadUrl
         ? [
             {
               ticketNumber: payload.ticketNumber || 'INF-2026-PASS',
-              downloadUrl: `${API}${payload.downloadUrl}`,
+              downloadUrl: resolveDownloadUrl(payload.downloadUrl),
             },
           ]
         : []
 
     if (!list.length) return false
-    const rawBundle = payload.bundleDownloadUrl || payload.downloadUrl
-    const primaryUrl = rawBundle ? `${API}${rawBundle}` : list[0].downloadUrl
+    const primaryUrl = resolveDownloadUrl(payload.bundleDownloadUrl || payload.downloadUrl) || list[0].downloadUrl
     const primaryFilename =
       list.length > 1 ? `${list[0].ticketNumber}-all-${list.length}-passes.pdf` : `${list[0].ticketNumber}.pdf`
     setIssuedPasses(list)
@@ -243,7 +242,7 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
     }
 
     setStatus('busy')
-    setMessage(cfg.checkoutStartingLabel || 'Creating secure Razorpay checkout…')
+    setMessage(cfg.checkoutStartingLabel || 'Creating secure checkout…')
 
     try {
       const [response] = await Promise.all([
@@ -260,10 +259,26 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
             ticketTypeName: option.name,
           }),
         }),
-        loadRazorpayScript(),
+        loadRazorpayScript().catch(() => undefined),
       ])
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Could not create order')
+      if (data.provider === 'cashfree') {
+        await loadCashfreeScript()
+        if (!window.Cashfree || !data.paymentSessionId) throw new Error('Cashfree checkout is unavailable')
+        setLastOrderId(data.orderId)
+        setMessage(cfg.paymentVerifyingLabel || 'Complete payment securely…')
+        await window.Cashfree({ mode: data.cashfreeEnv === 'production' ? 'production' : 'sandbox' }).checkout({ paymentSessionId: data.paymentSessionId, redirectTarget: '_modal' })
+        const verifyRes = await fetch(`${API}/orders/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cashfree_order_id: data.orderId }) })
+        if (verifyRes.ok && applyIssuedResult(await verifyRes.json())) return
+        setStatus('error')
+        setMessage(cfg.paymentPendingLabel || 'Payment received, but confirmation is still pending. Please check pass status shortly.')
+        return
+      }
+      if (data.provider === 'razorpay' && data.checkoutToken) {
+        window.location.assign(`https://www.strengtharena.in/checkout?orderId=${encodeURIComponent(data.orderId)}&token=${encodeURIComponent(data.checkoutToken)}`)
+        return
+      }
       if (!window.Razorpay) throw new Error('Razorpay checkout script is unavailable')
       if (Number.isFinite(Number(data.amount)) && quantity > 0) setCurrentUnitPrice(Number(data.amount) / 100 / quantity)
       setLastOrderId(data.orderId)
@@ -571,81 +586,14 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
             </div>
           </>
         ) : (
-          <div className="inf-issued-wrap">
-            <div className="inf-issued-banner">
-              <CheckCircle2 size={22} />
-              <div>
-                <strong>{customer.name}</strong>
-                <small>
-                  {issuedPasses.length} × {option.name} · Sent to {customer.email}
-                </small>
-              </div>
-            </div>
-
-            {issuedPasses.length > 1 && bundlePdfUrl && (
-              <div className="inf-issued-card" style={{ borderColor: 'rgba(212, 165, 91, 0.55)', background: 'rgba(212, 165, 91, 0.1)' }}>
-                <div>
-                  <span className="inf-eyebrow">ALL {issuedPasses.length} PASSES · SINGLE PDF</span>
-                  <strong>{issuedPasses.length} Pages ({issuedPasses[0].ticketNumber}…)</strong>
-                </div>
-                <div className="inf-issued-actions">
-                  <a
-                    className="inf-btn-gold"
-                    style={{ marginTop: 0, width: 'auto', padding: '11px 16px' }}
-                    href={bundlePdfUrl}
-                    download={`${issuedPasses[0].ticketNumber}-all-${issuedPasses.length}-passes.pdf`}
-                  >
-                    <Download size={15} /> Download All ({issuedPasses.length})
-                  </a>
-                  <a
-                    className="inf-btn-outline"
-                    style={{ padding: '10px 12px' }}
-                    href={`${bundlePdfUrl}&inline=1`}
-                    target="_blank"
-                    rel="noopener"
-                    title="Open combined PDF in new tab"
-                  >
-                    <ExternalLink size={14} />
-                  </a>
-                </div>
-              </div>
-            )}
-
-            <div className="inf-issued-list">
-              {issuedPasses.map((pass, idx) => (
-                <div className="inf-issued-card" key={pass.ticketNumber}>
-                  <div>
-                    <span className="inf-eyebrow">PASS {issuedPasses.length > 1 ? `${idx + 1} OF ${issuedPasses.length}` : 'NUMBER'}</span>
-                    <strong>{pass.ticketNumber}</strong>
-                  </div>
-                  <div className="inf-issued-actions">
-                    <a
-                      className="inf-btn-gold"
-                      style={{ marginTop: 0, width: 'auto', padding: '11px 16px' }}
-                      href={pass.downloadUrl}
-                      download={`${pass.ticketNumber}.pdf`}
-                    >
-                      <Download size={15} /> {cfg.downloadLabel || 'Download PDF'}
-                    </a>
-                    <a
-                      className="inf-btn-outline"
-                      style={{ padding: '10px 12px' }}
-                      href={`${pass.downloadUrl}&inline=1`}
-                      target="_blank"
-                      rel="noopener"
-                      title="Open PDF in new tab"
-                    >
-                      <ExternalLink size={14} />
-                    </a>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <button type="button" className="inf-btn-outline" style={{ width: '100%' }} onClick={close}>
-            {cfg.doneLabel || 'Done · Back to site'}
-            </button>
-          </div>
+          <IssuedPassesView
+            passes={issuedPasses}
+            bundlePdfUrl={bundlePdfUrl}
+            headline={customer.name}
+            subtitle={`${issuedPasses.length} × ${option.name} · Sent to ${customer.email}`}
+            cfg={cfg}
+            onClose={close}
+          />
         )}
 
         {message && (

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CheckoutModal } from '../components/CheckoutModal'
+import { PaymentReturnOverlay } from '../components/PaymentReturnOverlay'
 import { PageCurtain, SiteFooter, SiteNav } from '../components/SiteChrome'
 import { DEFAULT_TICKETS, formatINR, loadPublicEvents } from '../lib/api'
 import type { TicketOption } from '../lib/api'
@@ -165,7 +166,7 @@ export function TicketsPage() {
                 {saleIsOpen ? content?.ticketOrderCtaLabel || 'Order your tickets' : unavailableTicketLabel}{' '}
               </button>
               <p className="shop__fineprint" data-shop-note>
-                {content?.ticketFineprint || 'Tap a ticket tier above to book securely via Razorpay.'}
+                {content?.ticketFineprint || 'Tap a ticket tier above to book securely via Cashfree checkout.'}
               </p>
               <p className="shop__remind">
                 <a className="text-link" href={icsHref} download="new-year-inferno-2026.ics">
@@ -181,6 +182,8 @@ export function TicketsPage() {
       </main>
 
       <SiteFooter activePage="tickets" event={content} />
+
+      <PaymentReturnOverlay formConfig={content?.checkoutForm} />
 
       {selectedTicket && (
         <CheckoutModal

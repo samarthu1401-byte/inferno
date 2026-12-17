@@ -6,6 +6,9 @@ import { createHmac, randomUUID, timingSafeEqual, scryptSync, randomBytes } from
 
 const sql = neon(process.env.DATABASE_URL!)
 const sanityQueryEndpoint = 'https://v8a53peq.api.sanity.io/v2025-01-01/data/query/production'
+const cashfreeBaseUrl = () => (process.env.CASHFREE_ENV || 'sandbox').toLowerCase() === 'production'
+  ? 'https://api.cashfree.com/pg'
+  : 'https://sandbox.cashfree.com/pg'
 let schemaReady: Promise<void> | undefined
 
 const smtpUser = process.env.SMTP_USER || ''
@@ -1201,41 +1204,82 @@ export default async function api(request: Request): Promise<Response> {
       pricePaise: unitPrice,
       benefits: String(type[0].benefits || '').split(' · ').filter(Boolean),
     }
-    const auth = btoa(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`)
-    const rp = await fetch('https://api.razorpay.com/v1/orders', {
-      method: 'POST',
-      headers: { Authorization: `Basic ${auth}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        amount,
-        currency: 'INR',
-        receipt: `inf-${Date.now()}`,
-        notes: {
-          email,
-          ticketType: type[0].name,
-          quantity: String(qty),
+    const useCashfree = (process.env.PAYMENT_PROVIDER || 'razorpay').toLowerCase() === 'cashfree'
+    let providerOrderId = ''
+    let paymentSessionId = ''
+    let order: any
+    if (useCashfree) {
+      const orderId = `inf_${Date.now()}_${randomUUID().slice(0, 8)}`
+      const cf = await fetch(`${cashfreeBaseUrl()}/orders`, {
+        method: 'POST',
+        headers: {
+          'x-client-id': process.env.CASHFREE_APP_ID || '',
+          'x-client-secret': process.env.CASHFREE_SECRET_KEY || '',
+          'x-api-version': process.env.CASHFREE_API_VERSION || '2025-01-01',
+          accept: 'application/json',
+          'content-type': 'application/json',
         },
-      }),
-    })
-    const order = await rp.json()
-    if (!rp.ok || !order.id) return json({ error: order.error?.description || 'Razorpay order creation failed' }, 502)
+        body: JSON.stringify({
+          order_id: orderId,
+          order_amount: amount / 100,
+          order_currency: 'INR',
+          customer_details: { customer_id: `inf_${randomUUID()}`, customer_name: String(input.name).trim(), customer_email: email, customer_phone: mobile },
+          order_note: `${qty}x ${type[0].name}`,
+          order_meta: { return_url: `${url.origin}/tickets.html?cashfree_order_id={order_id}` },
+        }),
+      })
+      order = await cf.json()
+      if (!cf.ok || !order.order_id || !order.payment_session_id) return json({ error: order.message || 'Cashfree order creation failed' }, 502)
+      providerOrderId = order.order_id
+      paymentSessionId = order.payment_session_id
+    } else {
+      const auth = btoa(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`)
+      const rp = await fetch('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        headers: { Authorization: `Basic ${auth}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ amount, currency: 'INR', receipt: `inf-${Date.now()}`, notes: { email, ticketType: type[0].name, quantity: String(qty) } }),
+      })
+      order = await rp.json()
+      if (!rp.ok || !order.id) return json({ error: order.error?.description || 'Razorpay order creation failed' }, 502)
+      providerOrderId = order.id
+    }
 
-    const providerOrderId = order.id || order.order_id
     const saved = await sql`
       insert into orders (razorpay_order_id,status,customer_name,email,mobile,gender,date_of_birth,city,custom_fields,event_snapshot,ticket_snapshot,amount_paise,ticket_type_id,quantity)
       values (${providerOrderId},'created',${String(input.name).trim()},${email},${mobile},${input.gender || null},${dateOfBirth || null},${String(input.city || '').trim()},${JSON.stringify(customFields)}::jsonb,${JSON.stringify(eventSnapshot)}::jsonb,${JSON.stringify(ticketSnapshot)}::jsonb,${amount},${type[0].id},${qty})
       returning id`
     return json({
       orderId: providerOrderId,
+      provider: useCashfree ? 'cashfree' : 'razorpay',
+      checkoutToken: useCashfree ? null : sign(`checkout.${providerOrderId}`),
+      cashfreeEnv: useCashfree ? ((process.env.CASHFREE_ENV || 'sandbox').toLowerCase() === 'production' ? 'production' : 'sandbox') : null,
+      paymentSessionId: paymentSessionId || null,
       amount,
       quantity: qty,
       currency: 'INR',
       orderRecordId: saved[0].id,
-      keyId: process.env.RAZORPAY_KEY_ID,
+      keyId: useCashfree ? null : process.env.RAZORPAY_KEY_ID,
     })
   }
 
   if (url.pathname === '/orders/verify' && request.method === 'POST') {
     const input = await body(request)
+    if ((process.env.PAYMENT_PROVIDER || 'razorpay').toLowerCase() === 'cashfree') {
+      const orderId = String(input.cashfree_order_id || '')
+      if (!orderId) return json({ error: 'Missing Cashfree order ID' }, 400)
+      const cf = await fetch(`${cashfreeBaseUrl()}/orders/${encodeURIComponent(orderId)}`, {
+        headers: {
+          'x-client-id': process.env.CASHFREE_APP_ID || '',
+          'x-client-secret': process.env.CASHFREE_SECRET_KEY || '',
+          'x-api-version': process.env.CASHFREE_API_VERSION || '2025-01-01',
+          accept: 'application/json',
+        },
+      })
+      const order = await cf.json()
+      if (!cf.ok || order.order_status !== 'PAID') return json({ error: 'Cashfree payment is not confirmed yet' }, 409)
+      const result = await fulfillPaidOrder(orderId, String(input.cashfree_payment_id || ''))
+      return json({ ok: true, ...result })
+    }
     const orderId = String(input.razorpay_order_id || '')
     const paymentId = String(input.razorpay_payment_id || '')
     const signature = String(input.razorpay_signature || '')
@@ -1253,6 +1297,32 @@ export default async function api(request: Request): Promise<Response> {
     }
     const result = await fulfillPaidOrder(orderId, paymentId)
     return json({ ok: true, ...result })
+  }
+
+  if (url.pathname === '/orders/checkout-session' && request.method === 'GET') {
+    const orderId = url.searchParams.get('orderId') || ''
+    const token = url.searchParams.get('token') || ''
+    const expected = sign(`checkout.${orderId}`)
+    if (!orderId || !token || token.length !== expected.length || !timingSafeEqual(Buffer.from(token), Buffer.from(expected))) {
+      return json({ error: 'Invalid checkout session' }, 401)
+    }
+    const rows = await sql`
+      select o.status,o.razorpay_order_id,o.amount_paise,o.quantity,o.ticket_snapshot,o.event_snapshot
+      from orders o where o.razorpay_order_id=${orderId} limit 1`
+    if (!rows[0]) return json({ error: 'Checkout session not found' }, 404)
+    if (rows[0].status === 'paid') return json({ status: 'paid', orderId })
+    return json({
+      status: rows[0].status,
+      orderId,
+      keyId: process.env.RAZORPAY_KEY_ID,
+      amount: Number(rows[0].amount_paise),
+      currency: 'INR',
+      quantity: Number(rows[0].quantity),
+      ticketName: rows[0].ticket_snapshot?.name || 'New Year Inferno ticket',
+      eventTitle: rows[0].event_snapshot?.title || 'NEW YEAR INFERNO',
+      eventDate: rows[0].event_snapshot?.date || '31 December 2026',
+      venue: rows[0].event_snapshot?.venue || 'The Mirror Room, Bengaluru',
+    })
   }
 
   if (url.pathname === '/webhooks/razorpay' && request.method === 'POST') {
@@ -1275,6 +1345,25 @@ export default async function api(request: Request): Promise<Response> {
     if (!razorpayOrderId) return json({ ok: true, ignored: true })
 
     const result = await fulfillPaidOrder(razorpayOrderId, paymentId)
+    return json({ ok: true, ...result })
+  }
+
+  if (url.pathname === '/webhooks/cashfree' && request.method === 'POST') {
+    const raw = await request.text()
+    const signature = request.headers.get('x-webhook-signature') || ''
+    const timestamp = request.headers.get('x-webhook-timestamp') || ''
+    const expected = createHmac('sha256', process.env.CASHFREE_SECRET_KEY || '')
+      .update(`${timestamp}${raw}`)
+      .digest('base64')
+    if (!signature || signature.length !== expected.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
+      return json({ error: 'Invalid Cashfree signature' }, 401)
+    }
+    const event = JSON.parse(raw)
+    const orderId = event.data?.order?.order_id || event.data?.order_id || ''
+    const paymentId = event.data?.payment?.cf_payment_id || event.data?.cf_payment_id || null
+    const paymentStatus = event.data?.payment?.payment_status || event.data?.payment_status || ''
+    if (!orderId || paymentStatus !== 'SUCCESS') return json({ ok: true, ignored: true })
+    const result = await fulfillPaidOrder(orderId, paymentId ? String(paymentId) : null)
     return json({ ok: true, ...result })
   }
 

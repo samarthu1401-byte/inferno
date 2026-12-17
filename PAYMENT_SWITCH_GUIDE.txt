@@ -1,0 +1,143 @@
+PAYMENT PROVIDER SWITCH GUIDE
+=============================
+
+Project folder:
+E:\new year website\inferno
+
+The payment provider is controlled by the Neon API function environment.
+The website automatically follows the provider returned by the API.
+No frontend rebuild is normally required when only switching payment credentials.
+
+IMPORTANT
+---------
+- Never commit .env files or payment secrets to GitHub.
+- Use sandbox/test credentials only for testing.
+- After testing, always restore the intended live configuration.
+- The Neon branch used by the live API is:
+  br-floral-flower-bi7e5voh
+
+Open PowerShell and run:
+
+cd "E:\new year website\inferno"
+
+
+1. SWITCH TO CASHFREE TEST / SANDBOX
+-------------------------------------
+
+$test = Get-Content .env.test | ConvertFrom-StringData
+
+neon functions deploy api `
+  --src hello.ts `
+  --project-id mute-firefly-54431889 `
+  --branch-id br-floral-flower-bi7e5voh `
+  --env "PAYMENT_PROVIDER=cashfree" `
+  --env "CASHFREE_ENV=sandbox" `
+  --env "CASHFREE_API_VERSION=$($test.CASHFREE_API_VERSION)" `
+  --env "CASHFREE_APP_ID=$($test.CASHFREE_APP_ID)" `
+  --env "CASHFREE_SECRET_KEY=$($test.CASHFREE_SECRET_KEY)"
+
+
+2. SWITCH TO CASHFREE LIVE / PRODUCTION
+----------------------------------------
+
+$live = Get-Content .env.live | ConvertFrom-StringData
+
+neon functions deploy api `
+  --src hello.ts `
+  --project-id mute-firefly-54431889 `
+  --branch-id br-floral-flower-bi7e5voh `
+  --env "PAYMENT_PROVIDER=cashfree" `
+  --env "CASHFREE_ENV=production" `
+  --env "CASHFREE_API_VERSION=$($live.CASHFREE_API_VERSION)" `
+  --env "CASHFREE_APP_ID=$($live.CASHFREE_APP_ID)" `
+  --env "CASHFREE_SECRET_KEY=$($live.CASHFREE_SECRET_KEY)"
+
+
+3. SWITCH TO RAZORPAY LIVE / PRODUCTION
+----------------------------------------
+
+$live = Get-Content .env.live | ConvertFrom-StringData
+
+neon functions deploy api `
+  --src hello.ts `
+  --project-id mute-firefly-54431889 `
+  --branch-id br-floral-flower-bi7e5voh `
+  --env "PAYMENT_PROVIDER=razorpay" `
+  --env "RAZORPAY_KEY_ID=$($live.RAZORPAY_KEY_ID)" `
+  --env "RAZORPAY_KEY_SECRET=$($live.RAZORPAY_KEY_SECRET)" `
+  --env "RAZORPAY_WEBHOOK_SECRET=$($live.RAZORPAY_WEBHOOK_SECRET)"
+
+
+4. SWITCH TO RAZORPAY TEST MODE
+--------------------------------
+
+The current .env.test file contains Cashfree test credentials only.
+Create a local, untracked file named .env.razorpay.test with your Razorpay
+test credentials:
+
+PAYMENT_PROVIDER=razorpay
+RAZORPAY_KEY_ID=rzp_test_...
+RAZORPAY_KEY_SECRET=your_razorpay_test_secret
+RAZORPAY_WEBHOOK_SECRET=your_razorpay_test_webhook_secret
+
+Then run:
+
+$rzp = Get-Content .env.razorpay.test | ConvertFrom-StringData
+
+neon functions deploy api `
+  --src hello.ts `
+  --project-id mute-firefly-54431889 `
+  --branch-id br-floral-flower-bi7e5voh `
+  --env "PAYMENT_PROVIDER=razorpay" `
+  --env "RAZORPAY_KEY_ID=$($rzp.RAZORPAY_KEY_ID)" `
+  --env "RAZORPAY_KEY_SECRET=$($rzp.RAZORPAY_KEY_SECRET)" `
+  --env "RAZORPAY_WEBHOOK_SECRET=$($rzp.RAZORPAY_WEBHOOK_SECRET)"
+
+
+5. CHECK THE NEON FUNCTION
+--------------------------
+
+neon functions list `
+  --project-id mute-firefly-54431889 `
+  --branch-id br-floral-flower-bi7e5voh
+
+
+6. TEST AFTER EVERY SWITCH
+--------------------------
+
+1. Open https://newyearinferno.in/
+2. Select a ticket.
+3. Enter customer details.
+4. Click Pay.
+5. Confirm the correct payment page opens:
+   - Cashfree checkout means Cashfree is active.
+   - Strength Arena Razorpay checkout means Razorpay is active.
+6. Complete the test or live payment.
+7. Confirm the browser returns to https://newyearinferno.in/.
+8. Confirm the Pass confirmed modal appears.
+9. Confirm ticket number, email confirmation, and PDF download.
+
+
+7. RESTORE LIVE CASHFREE AFTER TESTING
+---------------------------------------
+
+$live = Get-Content .env.live | ConvertFrom-StringData
+
+neon functions deploy api `
+  --src hello.ts `
+  --project-id mute-firefly-54431889 `
+  --branch-id br-floral-flower-bi7e5voh `
+  --env "PAYMENT_PROVIDER=cashfree" `
+  --env "CASHFREE_ENV=production" `
+  --env "CASHFREE_API_VERSION=$($live.CASHFREE_API_VERSION)" `
+  --env "CASHFREE_APP_ID=$($live.CASHFREE_APP_ID)" `
+  --env "CASHFREE_SECRET_KEY=$($live.CASHFREE_SECRET_KEY)"
+
+
+CURRENT CONFIGURATION
+---------------------
+
+The last restored live configuration is:
+PAYMENT_PROVIDER=cashfree
+CASHFREE_ENV=production
+
