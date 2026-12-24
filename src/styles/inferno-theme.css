@@ -1,64 +1,72 @@
-/* ---------- Preloader & Page Curtain (first paint) ---------- */
-.preloader {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: grid;
-  place-items: center;
+/* The route script also reuses this overlay for outgoing navigation. */
+.page-curtain.inferno-loading {
+  opacity: 1;
+  z-index: 1000;
+  color: #f7d9a1;
   background: #0e0805;
-  color: #f4e9d2;
-  transition: transform 0.7s cubic-bezier(0.76, 0, 0.24, 1), visibility 0s 0.7s;
-  animation: preloader-failsafe 0s 14s forwards;
+  transform: none;
+  transition: opacity .2s ease, visibility 0s;
 }
 
-.preloader:before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(ellipse 60% 45% at 50% 48%, #8b5b2533, transparent 70%);
+.inf-price-breakdown { display: grid; gap: 2px; text-align: right; }
+.inf-price-breakdown small { color: rgba(247, 229, 192, .68); font-size: 11px; font-weight: 400; }
+.inf-price-breakdown strong { margin-top: 2px; }
+.page-curtain.inferno-loading.is-lifted {
+  opacity: 0;
   pointer-events: none;
+  visibility: hidden;
+  transition: opacity .4s ease, visibility 0s .4s;
 }
-
+.page-curtain.inferno-loading:has(.preloader__inner) {
+  background: radial-gradient(ellipse 60% 45% at 50% 48%, #8b5b2533, transparent 70%), #0e0805;
+}
+/* The percentage fades first. The stage can start rendering underneath
+   while the dark curtain is still opaque, then it gradually comes through. */
+@keyframes inferno-curtain-fade {
+  0%, 15% { opacity: 1; visibility: visible; }
+  100% { opacity: 0; visibility: hidden; }
+}
+@keyframes inferno-count-fade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.reduced-motion) .page-curtain.inferno-loading.is-opening.is-lifted {
+    transition: none;
+    animation: inferno-curtain-fade 1.2s cubic-bezier(.45, 0, .3, 1) both;
+  }
+  html:not(.reduced-motion) .is-opening.is-lifted .preloader__inner {
+    animation: inferno-count-fade .46s ease-in-out both;
+  }
+}
 .preloader__inner {
-  position: relative;
   display: grid;
   justify-items: center;
   gap: 22px;
-  transition: opacity 0.45s, transform 0.6s cubic-bezier(0.76, 0, 0.24, 1);
+  color: #f4e9d2;
 }
-
-.preloader__mark {
-  font: 600 15px/1 'Playfair Display SC', Georgia, serif;
-  letter-spacing: 0.32em;
-  color: #d4a55b;
-  padding-left: 0.32em;
-}
-
 .preloader__count {
   display: flex;
   align-items: flex-start;
-  font: 400 clamp(84px, 14vw, 168px) / 0.9 'Playfair Display', Georgia, serif;
-  letter-spacing: -0.05em;
-  font-variant-numeric: tabular-nums;
-  min-width: 3ch;
   justify-content: center;
+  font: 400 clamp(84px, 14vw, 168px)/1.12 'Playfair Display', Georgia, serif;
+  letter-spacing: -.05em;
+  font-variant-numeric: lining-nums tabular-nums;
+  min-width: 3ch;
 }
-
+.preloader__count b { font-weight: 700; }
 .preloader__count i {
-  font: 400 0.24em/1.6 'Host Grotesk', system-ui, sans-serif;
-  font-style: normal;
+  font: 400 .24em/1.6 'Host Grotesk', system-ui, sans-serif;
   letter-spacing: 0;
   color: #baa98c;
-  margin-left: 0.3em;
+  margin-left: .3em;
 }
-
 .preloader__line {
   width: min(260px, 60vw);
   height: 1px;
   background: #f2d9a126;
   overflow: hidden;
 }
-
 .preloader__line i {
   display: block;
   height: 100%;
@@ -66,115 +74,18 @@
   transform: scaleX(0);
   transform-origin: left;
 }
-
 .preloader__label {
   font: 400 11px/1.6 'Host Grotesk', system-ui, sans-serif;
-  letter-spacing: 0.2em;
+  letter-spacing: .2em;
   text-transform: uppercase;
+  text-align: center;
   color: #baa98c;
 }
-
-.preloader.is-done {
-  transform: translateY(-100%);
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.preloader.is-done .preloader__inner {
-  opacity: 0;
-  transform: translateY(-40px);
-}
-
-.preloader__count,
-.preloader__line,
-.preloader__label {
-  opacity: 0;
-  transition: opacity 0.4s;
-}
-
-.preloader.is-counting .preloader__count,
-.preloader.is-counting .preloader__line,
-.preloader.is-counting .preloader__label {
-  opacity: 1;
-}
-
-.preloader.is-quick {
-  transition: opacity 0.35s, visibility 0s 0.35s;
-}
-
-.preloader.is-quick.is-done {
-  transform: none;
-  opacity: 0;
-}
-
-html.is-preloading,
-html.is-preloading body {
-  overflow: hidden;
-}
-
-@keyframes preloader-failsafe {
-  to {
-    visibility: hidden;
-    opacity: 0;
-    pointer-events: none;
-  }
-}
-
-.page-curtain {
-  position: fixed;
-  inset: 0;
-  z-index: 200;
-  display: grid;
-  place-items: center;
-  background: radial-gradient(ellipse 60% 45% at 50% 48%, #8b5b2533, transparent 70%), #0e0805;
-  transition: transform 0.4s cubic-bezier(0.76, 0, 0.24, 1), visibility 0s;
-}
-
-.page-curtain.is-lifted {
-  transform: translateY(-100%);
-  visibility: hidden;
-  pointer-events: none;
-  transition: transform 0.45s cubic-bezier(0.76, 0, 0.24, 1), visibility 0s 0.45s;
-}
-
-.page-curtain__inner {
-  display: grid;
-  justify-items: center;
-  gap: 20px;
-  transition: opacity 0.45s, transform 0.6s cubic-bezier(0.76, 0, 0.24, 1);
-}
-
-.page-curtain.is-lifted .page-curtain__inner {
-  opacity: 0;
-  transform: translateY(-40px);
-}
-
-.page-curtain__mark {
-  font: 600 15px/1 'Playfair Display SC', Georgia, serif;
-  letter-spacing: 0.32em;
-  padding-left: 0.32em;
-  color: #d4a55b;
-}
-
-.page-curtain__line {
-  width: min(180px, 50vw);
-  height: 1px;
-  background: #f2d9a126;
-  overflow: hidden;
-}
-
-.page-curtain__line i {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, #b98a44, #f2d9a1);
-  transform-origin: left;
-  animation: page-curtain-line 1.1s cubic-bezier(0.5, 0, 0.2, 1) 0.1s backwards;
-}
-
-@keyframes page-curtain-line {
-  from {
-    transform: scaleX(0);
-  }
+html:has(.page-curtain.inferno-loading:not(.is-lifted)) { overflow: hidden; }
+html.reduced-motion .inferno-loading > span::after { animation: none; }
+html.reduced-motion .page-curtain.inferno-loading,
+html.reduced-motion .page-curtain.inferno-loading.is-lifted {
+  transition: none;
 }
 
 /* ---------- New Year Inferno Reference Overrides & DJ Lights ---------- */
@@ -185,17 +96,6 @@ html.is-preloading body {
 }
 
 @media (min-width: 901px) {
-  .has-scene:not(.reduced-motion) #brand-title,
-  #brand-title {
-    top: clamp(70px, 9.2vh, 98px) !important;
-    bottom: auto !important;
-    height: auto !important;
-    transform: none !important;
-    display: flex !important;
-    align-items: center;
-    justify-content: center;
-  }
-
   .has-scene:not(.reduced-motion) .hero-content {
     left: clamp(28px, 3.2vw, 64px) !important;
     bottom: clamp(18px, 3.4vh, 48px) !important;
@@ -214,40 +114,75 @@ html.is-preloading body {
   }
 }
 
-#brand-title span {
-  display: inline-block;
-  font-size: 0.48em;
-  -webkit-mask-image: none !important;
-  mask-image: none !important;
-  background-image:
-    linear-gradient(105deg, rgba(255, 255, 255, 0) 41%, rgba(255, 255, 255, 0.75) 46%, #fff 49%, #fff 51%, rgba(255, 255, 255, 0.75) 54%, rgba(255, 255, 255, 0) 59%),
-    linear-gradient(180deg, #fff8e6 0%, #fbe3a4 26%, #f0bf68 52%, #d4943f 74%, #9c5f24 100%) !important;
-  background-size: 280% 100%, 100% 100% !important;
-  background-repeat: no-repeat !important;
-  background-position: 160% 0, 0 0;
-  -webkit-background-clip: text !important;
-  background-clip: text !important;
-  color: transparent !important;
-  -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 0 20px rgba(246, 196, 104, 0.58)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6));
-  animation: nyi-shine 5.5s cubic-bezier(0.45, 0, 0.25, 1) infinite, dj-heartbeat 1.9s cubic-bezier(0.37, 0, 0.63, 1) infinite;
-  will-change: transform;
-  transform-origin: 50% 60%;
+/* Keep the italic overhang INSIDE the gradient's paint box. The scene fades
+   the outer heading on scroll, so entrance effects only touch the inner span. */
+#brand-title {
+  inset: clamp(82px, 10.5svh, 132px) 0 auto;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  height: auto;
+  transform: none;
+  margin: 0;
+  font: italic 400 min(8.65vw, 15svh, 174px)/1.15 'Playfair Display', Georgia, serif;
+  letter-spacing: -.024em;
+  text-align: center;
+  white-space: normal;
+  text-wrap: balance;
+  pointer-events: none;
 }
 
-#brand-title::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 52%;
-  width: min(76vw, 820px);
-  height: 150px;
-  transform: translate(-50%, -50%) scale(0.95);
-  background: radial-gradient(ellipse at center, rgba(255, 46, 166, 0.24) 0%, rgba(240, 191, 104, 0.22) 38%, rgba(0, 214, 255, 0.1) 66%, transparent 76%);
-  pointer-events: none;
-  z-index: -1;
-  will-change: transform, opacity;
-  animation: dj-title-flash 1.9s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+#brand-title span {
+  display: block;
+  max-width: 100%;
+  padding: .045em .23em .09em;
+  mask-image: none;
+  color: #ffe8b0;
+  background: none;
+  animation: none;
+  filter: none;
+}
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  #brand-title span {
+    background-image:
+      linear-gradient(112deg, transparent 39%, #fffdf2a6 49%, transparent 59%),
+      linear-gradient(176deg, #fff8e9 10%, #ffe3a1 42%, #efbf73 68%, #bd7935 93%);
+    background-size: 240% 100%, 100% 100%;
+    background-repeat: no-repeat;
+    background-position: -60% 0, 0 0;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.reduced-motion) .is-lifted ~ #brand-title span {
+    transform-origin: 50% 56%;
+    animation: title-arrival .68s .32s cubic-bezier(.2,.72,.3,1) both,
+      title-light 1.75s .5s ease-out both,
+      inferno-heartbeat 1.54s 1.2s ease-in-out infinite;
+  }
+  html:not(.reduced-motion) .is-lifted ~ .night-lights:not([data-scene="opening"]) ~ #brand-title span {
+    animation-play-state: running, running, paused;
+  }
+}
+/* A sharp first beat and a softer second beat, with room to rest. */
+@keyframes inferno-heartbeat {
+  0%, 39%, 100% { scale: 1; text-shadow: 0 0 .15em #f39e4600; }
+  9% { scale: 1.046; text-shadow: 0 0 .19em #ffae558c; }
+  17% { scale: .995; text-shadow: 0 0 .16em #e9985020; }
+  25% { scale: 1.029; text-shadow: 0 0 .18em #ffca7866; }
+}
+@keyframes title-arrival {
+  from { opacity: .15; transform: translateY(.09em); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes title-light {
+  from { background-position: 155% 0, 0 0; }
+  to { background-position: -60% 0, 0 0; }
+}
+@media (forced-colors: active) {
+  #brand-title span { background: none; color: CanvasText; }
 }
 
 .site-nav .monogram.has-logo {
@@ -282,27 +217,12 @@ html.is-preloading body {
 }
 
 @media (min-width: 901px) {
-  .hero-ball {
-    width: calc(min(72vh, 43vw, 100vh - 240px) * 0.3) !important;
-    height: calc(min(72vh, 43vw, 100vh - 240px) * 0.3) !important;
-    top: 51% !important;
-  }
-
   .floor-copy h2 {
     font-size: clamp(36px, 4.6vw, 72px);
   }
 
   .partners {
     padding-top: clamp(56px, 7vh, 88px);
-  }
-}
-
-@media (max-width: 900px) {
-  .hero-ball {
-    width: min(34vw, 130px) !important;
-    height: min(34vw, 130px) !important;
-    max-width: 130px !important;
-    margin-top: 64px !important;
   }
 }
 
@@ -327,24 +247,6 @@ html.is-preloading body {
     left: 14px !important;
     right: 14px !important;
     max-width: calc(100vw - 28px) !important;
-  }
-
-  #brand-title,
-  .has-scene:not(.reduced-motion) #brand-title {
-    top: 82px !important;
-    left: 0 !important;
-    right: 0 !important;
-    width: 100% !important;
-    max-width: 100vw !important;
-    padding-inline: 12px !important;
-    text-align: center !important;
-    display: flex !important;
-    justify-content: center !important;
-  }
-
-  #brand-title span {
-    font-size: clamp(23px, 7.1vw, 36px) !important;
-    letter-spacing: -0.02em;
   }
 
   .opening-stage .hero-words {
@@ -397,62 +299,12 @@ html.is-preloading body {
 }
 
 @media (max-width: 640px), (pointer: coarse) {
-  #brand-title span {
-    filter: none !important;
-  }
-
   .bento .agenda-ticket-shadow {
     filter: blur(6px) !important;
   }
 
   .dj-lights .beam::after {
     display: none !important;
-  }
-}
-
-@keyframes nyi-shine {
-
-  0%,
-  15% {
-    background-position: 160% 0, 0 0;
-  }
-
-  75%,
-  100% {
-    background-position: -60% 0, 0 0;
-  }
-}
-
-@keyframes dj-heartbeat {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-
-  35% {
-    transform: scale(1.028);
-  }
-
-  65% {
-    transform: scale(1.01);
-  }
-}
-
-@keyframes dj-title-flash {
-  0%,
-  100% {
-    opacity: 0.24;
-    transform: translate(-50%, -50%) scale(0.95);
-  }
-
-  35% {
-    opacity: 0.72;
-    transform: translate(-50%, -50%) scale(1.05);
-  }
-
-  65% {
-    opacity: 0.4;
-    transform: translate(-50%, -50%) scale(1.01);
   }
 }
 
@@ -582,17 +434,6 @@ html.is-preloading body {
   box-shadow: 0 10px 30px -8px rgba(212, 165, 91, 0.6);
 }
 
-@keyframes dj-btn {
-  0% {
-    box-shadow: 0 0 0 0 rgba(255, 46, 166, 0.55), 0 10px 30px -8px rgba(212, 165, 91, 0.6);
-  }
-
-  70%,
-  100% {
-    box-shadow: 0 0 0 14px rgba(255, 46, 166, 0), 0 10px 30px -8px rgba(212, 165, 91, 0.6);
-  }
-}
-
 @media (max-width: 900px) {
 
   .dj-lights .b2,
@@ -607,19 +448,10 @@ html.is-preloading body {
   #brand-title span,
   #brand-title::after,
   .hero-actions .button,
-  .preloader,
-  .page-curtain,
-  .page-curtain * {
+  .page-curtain.inferno-loading,
+  .page-curtain.inferno-loading.is-lifted {
     animation: none !important;
-  }
-
-  .preloader {
-    transition: opacity 0.4s, visibility 0s 0.4s;
-  }
-
-  .preloader.is-done {
-    transform: none;
-    opacity: 0;
+    transition: none !important;
   }
 }
 
@@ -794,7 +626,7 @@ button.shop__row:focus-visible:not(:disabled) {
 }
 
 button.shop__row:disabled {
-  opacity: 0.48;
+  opacity: 0.82;
   cursor: not-allowed;
 }
 
@@ -2154,13 +1986,34 @@ html.inflow .site-nav.is-scrolled::before {
 }
 
 @media (max-width: 640px) {
+  .detail-page main.detail-main,
   .legal-route .legal-page {
-    width: calc(100% - 28px);
+    width: 100% !important;
+    max-width: 100vw !important;
+    padding-inline: 16px !important;
+  }
+
+  .legal-route .legal-page {
     padding-top: 108px;
   }
 
+  .legal-badge,
+  .legal-updated-pill {
+    max-width: 100%;
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+  }
+
   .legal-hero h1 {
-    font-size: clamp(36px, 10.5vw, 52px);
+    font-size: clamp(32px, 9.4vw, 48px);
+    overflow-wrap: anywhere;
+  }
+
+  .legal-panel,
+  .legal-card,
+  .legal-support-card {
+    min-width: 0;
+    overflow-wrap: break-word;
   }
 
   .legal-tabs {

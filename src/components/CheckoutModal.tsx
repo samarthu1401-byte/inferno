@@ -1,6 +1,11 @@
+import { BookingPhone } from './BookingPhone'
+import { useEmailSession } from '../lib/useEmailSession'
+import { EmailVerification } from './EmailVerification'
 import { Minus, Plus, ShieldCheck } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { recheckGateway } from '../lib/useGateway'
+import type { CheckoutGateway } from '../lib/useGateway'
 import { API, formatINR } from '../lib/api'
 import type { TicketOption } from '../lib/api'
 import type { SanityCheckoutFormConfig, SanityEvent } from '../sanity'
@@ -10,13 +15,13 @@ import type { IssuedPass } from '../lib/passes'
 
 type Customer = {
   name: string
-  email: string
   mobile: string
   gender: string
   city: string
 }
 
 type Props = {
+  checkout: CheckoutGateway
   option: TicketOption
   formConfig?: SanityCheckoutFormConfig
   event?: SanityEvent | null
@@ -100,7 +105,7 @@ function calcAgeAtEvent(year: number, month: number, day: number, eventDate: { y
   return age
 }
 
-export function CheckoutModal({ option, formConfig, event: eventData, close }: Props) {
+export function CheckoutModal({ option, checkout, formConfig, event: eventData, close }: Props) {
   const cfg = formConfig || {}
   const showCity = cfg.showCity !== false
   const requireCity = cfg.requireCity !== false
@@ -108,18 +113,28 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
   const requireDob = cfg.requireDob !== false
   const showGender = cfg.showGender !== false
   const requireGender = cfg.requireGender !== false
-  const minAge = typeof cfg.minAge === 'number' && cfg.minAge > 0 ? cfg.minAge : 25
+  const minAge = typeof cfg.minAge === 'number' && cfg.minAge > 0 ? cfg.minAge : 18
   const eventDate = getEventCalendarDate(eventData?.date)
   const genderOptions = cfg.genderOptions?.length ? cfg.genderOptions : DEFAULT_GENDERS
   const customFields = cfg.customFields || []
 
+  const [testComplete, setTestComplete] = useState(false)
+  const [openedInTest] = useState(checkout.testMode)
+  const [expired, setExpired] = useState(false)
+  const [startedWith, setStartedWith] = useState<CheckoutGateway>()
+
+  const modal = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    loadRazorpayScript().catch(() => undefined)
+    const opener = document.activeElement
+    modal.current?.querySelector('button')?.focus({ preventScroll: true })
+    recheckGateway()
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true })
+    }
   }, [])
 
   const [customer, setCustomer] = useState<Customer>({
     name: '',
-    email: '',
     mobile: '',
     gender: '',
     city: '',
@@ -130,18 +145,30 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
   const [customValues, setCustomValues] = useState<Record<string, string>>({})
   const [quantity, setQuantity] = useState(1)
   const [status, setStatus] = useState<'idle' | 'busy' | 'success' | 'error'>('idle')
+  // Keep an existing payment attached to the profile that created it.
+  const active = (status === 'busy' || status === 'success') && startedWith ? startedWith : checkout
+  const { gateway, testMode } = active
+  // Never convert a form filled out for a simulation into a live charge.
+  const modeChanged = Boolean(gateway && openedInTest !== testMode)
+  const checkoutAllowed = active.checkoutAllowed && !modeChanged && !expired
+  const session = useEmailSession()
+  const needsEmail = !session.email || !!session.pending
   const [message, setMessage] = useState('')
   const [issuedPasses, setIssuedPasses] = useState<IssuedPass[]>([])
   const [bundlePdfUrl, setBundlePdfUrl] = useState('')
   const [lastOrderId, setLastOrderId] = useState('')
-  const [currentUnitPrice, setCurrentUnitPrice] = useState(option.price)
+  const [currentUnitPrice] = useState(option.price)
+  const [serverProcessingFee, setServerProcessingFee] = useState<number | null>(null)
 
   const maxLimit = typeof cfg.maxQuantity === 'number' && cfg.maxQuantity > 0 ? cfg.maxQuantity : 5
   const maxQty =
     typeof option.inventory === 'number' && typeof option.sold === 'number'
       ? Math.max(1, Math.min(maxLimit, option.inventory - option.sold))
       : maxLimit
+  const table = option.tierCode === 'vvip'
   const totalAmount = currentUnitPrice * quantity
+  const processingFeeAmount = serverProcessingFee ?? Math.round(totalAmount * 0.0236)
+  const payableAmount = totalAmount + processingFeeAmount
 
   const maxBirthYear = eventDate.year - Math.min(minAge, 18)
   const years = Array.from({ length: maxBirthYear - 1940 + 1 }, (_, i) => String(maxBirthYear - i))
@@ -152,11 +179,23 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
       setCustomer({ ...customer, [key]: event.target.value })
 
   const applyIssuedResult = (payload: {
+    status?: string
     ticketNumber?: string | null
     downloadUrl?: string | null
     bundleDownloadUrl?: string | null
     tickets?: Array<{ ticketNumber: string; downloadUrl: string }>
   }) => {
+    if (payload.status === 'payment_review') {
+      setStatus('error')
+      setMessage('Payment received. Please contact booking help to confirm availability before paying again.')
+      return true
+    }
+    if (payload.status === 'test_paid') {
+      setStatus('success')
+      setTestComplete(true)
+      setMessage('Test payment confirmed. No pass or ticket email was issued.')
+      return true
+    }
     const list: IssuedPass[] = payload.tickets?.length
       ? payload.tickets.map(t => ({
           ticketNumber: t.ticketNumber,
@@ -180,7 +219,7 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
     setStatus('success')
     const successLead = cfg.passSuccessPrefix || 'Confirmed! Your QR PDF pass'
     setMessage(
-      `${successLead}${list.length > 1 ? 'es are ready in one combined PDF below and' : ' is ready below and'} emailed to ${customer.email}.`,
+      `${successLead}${list.length > 1 ? 'es are ready in one combined PDF below' : ' is ready below'}.`,
     )
     triggerPdfDownload(primaryUrl, primaryFilename)
     return true
@@ -196,9 +235,10 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    if (!checkoutAllowed || needsEmail || testComplete || status === 'busy') return
 
     const cleanPhone = customer.mobile.replace(/\D/g, '')
-    if (cleanPhone.length < 10) {
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
       setStatus('error')
       setMessage(cfg.phoneError || 'Please enter a valid 10-digit mobile number.')
       return
@@ -241,46 +281,72 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
       }
     }
 
+    const testToken = testMode ? sessionStorage.getItem('inferno-admin-token') : null
+    setStartedWith(checkout)
     setStatus('busy')
     setMessage(cfg.checkoutStartingLabel || 'Creating secure checkout…')
 
     try {
-      const [response] = await Promise.all([
-        fetch(`${API}/orders`, {
+      const response = await fetch(`${API}/orders`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...(testToken ? { authorization: `Bearer ${testToken}` } : {}) },
           body: JSON.stringify({
+            paymentRevision: gateway?.revision,
+            paymentProfile: gateway?.profile,
             ...customer,
+            email: session.email,
             mobile: cleanPhone,
             dateOfBirth: dateOfBirth || null,
             customFields: customValues,
             quantity,
             ticketTypeId: option.id || option.tierCode || 'general',
             ticketTypeName: option.name,
+            expectedPrice: Math.round(option.price * 100),
           }),
-        }),
-        loadRazorpayScript().catch(() => undefined),
-      ])
+        })
       const data = await response.json()
+      if (Number.isFinite(Number(data.processingFee))) setServerProcessingFee(Number(data.processingFee) / 100)
+      if (data.code === 'EMAIL_REQUIRED') {
+        void session.refresh()
+        throw new Error('Please verify your email address again to continue.')
+      }
+      if (testMode && response.status === 403) {
+        sessionStorage.removeItem('inferno-admin-token')
+        sessionStorage.removeItem('inferno-admin-name')
+        setExpired(true)
+        throw new Error('Your test session expired. Sign in again to continue.')
+      }
+      if (response.status === 409 && data.code === 'GATEWAY_CHANGED') {
+        recheckGateway()
+        throw new Error('Checkout changed. Review the updated payment option and submit again.')
+      }
       if (!response.ok) throw new Error(data.error || 'Could not create order')
       if (data.provider === 'cashfree') {
         await loadCashfreeScript()
         if (!window.Cashfree || !data.paymentSessionId) throw new Error('Cashfree checkout is unavailable')
         setLastOrderId(data.orderId)
         setMessage(cfg.paymentVerifyingLabel || 'Complete payment securely…')
-        await window.Cashfree({ mode: data.cashfreeEnv === 'production' ? 'production' : 'sandbox' }).checkout({ paymentSessionId: data.paymentSessionId, redirectTarget: '_modal' })
+        const outcome: unknown = await window.Cashfree({ mode: data.cashfreeEnv === 'production' ? 'production' : 'sandbox' }).checkout({ paymentSessionId: data.paymentSessionId, redirectTarget: '_modal' })
+        if (outcome && typeof outcome === 'object' && 'error' in outcome) {
+          await fetch(`${API}/orders/cancel`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({orderId:data.orderId}) }).catch(() => undefined)
+          window.dispatchEvent(new Event('inferno-inventory'))
+          setStatus('error')
+          setMessage('Checkout closed. Check your payment status before trying again.')
+          return
+        }
         const verifyRes = await fetch(`${API}/orders/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cashfree_order_id: data.orderId }) })
         if (verifyRes.ok && applyIssuedResult(await verifyRes.json())) return
         setStatus('error')
-        setMessage(cfg.paymentPendingLabel || 'Payment received, but confirmation is still pending. Please check pass status shortly.')
+        setMessage('Payment is not confirmed. Check the status before retrying.')
         return
       }
       if (data.provider === 'razorpay' && data.checkoutToken) {
-        window.location.assign(`https://www.strengtharena.in/checkout?orderId=${encodeURIComponent(data.orderId)}&token=${encodeURIComponent(data.checkoutToken)}`)
+        window.sessionStorage.setItem('inferno-return-order',data.orderId)
+        window.location.replace(`https://www.strengtharena.in/checkout?orderId=${encodeURIComponent(data.orderId)}&token=${encodeURIComponent(data.checkoutToken)}`)
         return
       }
+      await loadRazorpayScript()
       if (!window.Razorpay) throw new Error('Razorpay checkout script is unavailable')
-      if (Number.isFinite(Number(data.amount)) && quantity > 0) setCurrentUnitPrice(Number(data.amount) / 100 / quantity)
       setLastOrderId(data.orderId)
 
       const rpOptions: Record<string, unknown> = {
@@ -293,13 +359,13 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
         theme: { color: '#d4a55b' },
         prefill: {
           name: customer.name,
-          email: customer.email,
+          email: session.email || '',
           contact: cleanPhone,
         },
         modal: {
           ondismiss: () => {
             setStatus(prev => (prev === 'busy' ? 'idle' : prev))
-            setMessage(prev => prev === (cfg.checkoutStartingLabel || 'Creating secure Razorpay checkout…')
+            setMessage(prev => prev === (cfg.checkoutStartingLabel || 'Creating secure checkout…')
               ? cfg.checkoutDismissedLabel || 'Checkout dismissed. You can retry anytime.'
               : prev)
           },
@@ -347,13 +413,40 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
   }
 
   return (
-    <div className="inf-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
+    <div className="inf-modal-backdrop" ref={modal} data-lenis-prevent=""
+      role="dialog" aria-modal="true" aria-labelledby="checkout-title"
+      onKeyDown={event => {
+        if (event.key === 'Escape' && status !== 'busy') {
+          event.preventDefault()
+          close()
+        }
+        if (event.key !== 'Tab') return
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          'button:enabled, iframe, a[href], input:enabled, select:enabled, textarea:enabled, [tabindex="0"]',
+        )).filter(el => el.getClientRects().length > 0 && el.tabIndex >= 0)
+        const first = controls[0]
+        const last = controls[controls.length - 1]
+        if (event.shiftKey && event.target === first) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && event.target === last) {
+          event.preventDefault()
+          first.focus()
+        }
+      }}>
       <form className="inf-checkout" onSubmit={submit}>
+        <div className="booking-bar">
+          <span>{issuedPasses.length ? 'New Year Inferno' : option.name + ' × ' + quantity}</span>
+          {!issuedPasses.length && <div className="inf-price-breakdown" aria-live="polite"><small>Ticket {formatINR(totalAmount)}</small><small>Processing fee {formatINR(processingFeeAmount)}</small><strong>{formatINR(payableAmount)}</strong></div>}
         <button type="button" className="inf-checkout__close" onClick={close} aria-label={cfg.closeLabel || 'Close checkout'}>
           ×
         </button>
 
+        </div>
         <p className="inf-eyebrow">{cfg.eyebrow || 'NEW YEAR INFERNO · OFFICIAL PASS'}</p>
+        <p role="status" className="inf-gateway-notice">
+          {modeChanged ? 'Checkout switched between Test and Live. Close this form and select your ticket again.' : active.notice}
+        </p>
         <h3 id="checkout-title">
           {issuedPasses.length ? (
             <>
@@ -371,7 +464,9 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
             <div className="inf-pass-summary">
               <div>
                 <strong>{option.name}</strong>
-                {option.note && <small>{option.note}</small>}
+                {!table && option.badge && !option.name.toLowerCase().includes(option.badge.toLowerCase()) && <small>{option.badge}</small>}
+                {table ? <small aria-live="polite">{quantity} {quantity===1?'table':'tables'} · {quantity*6} guests · {quantity*6} separate QR passes</small>
+                  : option.note && <small>{option.note}</small>}
               </div>
               <div className="inf-qty-box">
                 <button
@@ -410,42 +505,24 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
                 />
               </div>
 
-              <div className="inf-field">
-                <label className="inf-label" htmlFor="inf-email">
-                  {cfg.emailLabel || 'Email address'} <small>{cfg.emailHint || '(QR PDF sent here)'}</small>
-                </label>
-                <input
-                  id="inf-email"
-                  className="inf-input"
-                  required
-                  type="email"
-                  autoComplete="email"
-                  placeholder={cfg.emailPlaceholder || 'you@example.com'}
-                  value={customer.email}
-                  onChange={update('email')}
-                />
-              </div>
+              <EmailVerification
+                booking
+                label={cfg.emailLabel}
+                hint={cfg.emailHint}
+                placeholder={cfg.emailPlaceholder}
+                session={session}
+                disabled={modeChanged || status === 'busy'}
+              />
 
-              <div className={showCity ? 'inf-field-row' : 'inf-field'}>
-                <div className="inf-field">
-                  <label className="inf-label" htmlFor="inf-mobile">
-                    {cfg.mobileLabel || 'Mobile number'}
-                  </label>
-                  <div className="inf-phone-wrap">
-                    <span className="inf-phone-prefix">{cfg.mobilePrefix || '+91'}</span>
-                    <input
-                      id="inf-mobile"
-                      className="inf-input"
-                      required
-                      type="tel"
-                      inputMode="numeric"
-                      autoComplete="tel-national"
-                      placeholder={cfg.mobilePlaceholder || '98765 43210'}
-                      value={customer.mobile}
-                      onChange={update('mobile')}
-                    />
-                  </div>
-                </div>
+              <div className={showCity ? 'inf-field-row phone-city-row' : 'inf-field'}>
+                <BookingPhone
+                  label={cfg.mobileLabel}
+                  prefix={cfg.mobilePrefix}
+                  placeholder={cfg.mobilePlaceholder}
+                  disabled={modeChanged || status === 'busy'}
+                  value={customer.mobile}
+                  onChange={mobile => setCustomer(previous => ({ ...previous, mobile }))}
+                />
 
                 {showCity && (
                   <div className="inf-field">
@@ -457,7 +534,7 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
                       className="inf-input"
                       required={requireCity}
                       autoComplete="address-level2"
-                      placeholder={cfg.cityPlaceholder || 'Bengaluru'}
+                      placeholder={cfg.cityPlaceholder || 'Davangere'}
                       value={customer.city}
                       onChange={update('city')}
                     />
@@ -572,16 +649,21 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
                 </div>
               ))}
 
-              <button className="inf-btn-gold" type="submit" disabled={status === 'busy'}>
+              <p className="checkout-rules">{eventData?.ageRestriction || '18+'} · Bring a government photo ID. Tickets are generally non-refundable. <a href="/refund.html" target="_blank" rel="noopener">Refund policy ↗</a></p>
+              {gateway?.profile.startsWith('razorpay:') && <p className="checkout-rules">You’ll continue to Strength Arena for Razorpay checkout and return to Inferno. We hold your passes for 15 minutes.</p>}
+              <button className="inf-btn-gold" type="submit" disabled={!checkoutAllowed || needsEmail || testComplete || status === 'busy'}>
                 {status === 'busy'
                   ? cfg.processingLabel || 'Processing…'
-                  : `${cfg.submitButtonLabel || 'Pay'} ${formatINR(totalAmount)} (${quantity} ${
-                      quantity === 1 ? cfg.passLabel || 'Pass' : cfg.passesLabel || 'Passes'
+                  : testComplete ? 'Test complete' : !checkoutAllowed ? 'Checkout unavailable'
+                  : needsEmail ? `Verify email to pay ${formatINR(payableAmount)}`
+                  : testMode ? 'Run test payment'
+                  : `${cfg.submitButtonLabel || 'Pay'} ${formatINR(payableAmount)} (${quantity} ${
+                      table ? (quantity===1?'table':'tables') : quantity === 1 ? cfg.passLabel || 'Pass' : cfg.passesLabel || 'Passes'
                     }) ↗`}
               </button>
 
               <p className="inf-secure-note">
-                <ShieldCheck size={14} /> {cfg.secureNote || 'Instant QR PDF download + email confirmation after payment'}
+                <ShieldCheck size={14} /> {testMode ? 'Test payments do not count toward live sales.' : cfg.secureNote || 'Instant QR PDF download + email confirmation after payment'}
               </p>
             </div>
           </>
@@ -590,12 +672,13 @@ export function CheckoutModal({ option, formConfig, event: eventData, close }: P
             passes={issuedPasses}
             bundlePdfUrl={bundlePdfUrl}
             headline={customer.name}
-            subtitle={`${issuedPasses.length} × ${option.name} · Sent to ${customer.email}`}
+            subtitle={`${issuedPasses.length} × ${option.name} · ${session.email}`}
             cfg={cfg}
             onClose={close}
           />
         )}
 
+        {issuedPasses.length > 0 && <a className="phone-link phone-wallet" href="/my-tickets">Open My Tickets ↗</a>}
         {message && (
           <p className={`inf-status-msg${status === 'error' ? ' is-error' : status === 'success' ? ' is-success' : ''}`}>
             {message}

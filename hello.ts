@@ -1,14 +1,19 @@
+import { bookingSchema } from './server/bookingSchema'
+import { eventClock } from './src/lib/eventTiming'
+import { eventVenue } from './src/lib/eventVenue'
+import { customerApi, customerEmail, emailSchema, normalizeEmail, ownsOrder } from './server/customerEmail'
+import { initialProfile, isProfile, legacyOrderProfile, paymentKeys, profileOptions, signatureMatches } from './server/paymentProfiles'
 import { neon } from '@neondatabase/serverless'
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
+import { createBatchPdf } from './server/ticketPdf'
+import { ticketEmail } from './server/ticketEmail'
+import { tableLabel, safePdfText, type TicketEventSnapshot, type TicketRenderData } from './server/ticketDetails'
+export { createBatchPdf, createPdf } from './server/ticketPdf'
 import QRCode from 'qrcode'
 import nodemailer from 'nodemailer'
 import { createHmac, randomUUID, timingSafeEqual, scryptSync, randomBytes } from 'node:crypto'
 
 const sql = neon(process.env.DATABASE_URL!)
 const sanityQueryEndpoint = 'https://v8a53peq.api.sanity.io/v2025-01-01/data/query/production'
-const cashfreeBaseUrl = () => (process.env.CASHFREE_ENV || 'sandbox').toLowerCase() === 'production'
-  ? 'https://api.cashfree.com/pg'
-  : 'https://sandbox.cashfree.com/pg'
 let schemaReady: Promise<void> | undefined
 
 const smtpUser = process.env.SMTP_USER || ''
@@ -41,9 +46,16 @@ async function ensureSchema() {
       `alter table ticket_types add column if not exists sort_order integer not null default 99`,
       `create unique index if not exists ticket_types_sanity_id_unique on ticket_types(sanity_id) where sanity_id is not null`,
       `create table if not exists orders (id uuid primary key default gen_random_uuid(), razorpay_order_id text unique, razorpay_payment_id text unique, status text not null default 'created', customer_name text not null, email text not null, mobile text not null, gender text, date_of_birth date, city text, custom_fields jsonb not null default '{}'::jsonb, event_snapshot jsonb not null default '{}'::jsonb, ticket_snapshot jsonb not null default '{}'::jsonb, amount_paise integer not null, ticket_type_id uuid references ticket_types(id), created_at timestamptz not null default now(), paid_at timestamptz)`,
+      `create table if not exists inferno_payment_settings (
+        id integer primary key check (id = 1),
+        profile text not null check (profile in ('razorpay:test','razorpay:live','cashfree:test','cashfree:live')),
+        revision integer not null default 1, changed_at timestamptz not null default now()
+      )`,
+      `alter table orders add column if not exists payment_profile text`,
       `alter table orders add column if not exists custom_fields jsonb not null default '{}'::jsonb`,
       `alter table orders add column if not exists event_snapshot jsonb not null default '{}'::jsonb`,
       `alter table orders add column if not exists ticket_snapshot jsonb not null default '{}'::jsonb`,
+      ...emailSchema,
       `create table if not exists tickets (id uuid primary key default gen_random_uuid(), order_id uuid not null references orders(id) on delete cascade, ticket_number text unique not null, qr_token text unique not null, checked_in boolean not null default false, checked_in_at timestamptz, pdf_key text, email_status text not null default 'pending', created_at timestamptz not null default now())`,
       `create table if not exists staff_users (id uuid primary key default gen_random_uuid(), email text unique not null, role text not null check (role in ('admin','staff')), active boolean not null default true, created_at timestamptz not null default now())`,
       `alter table staff_users add column if not exists login_id text unique`,
@@ -53,11 +65,12 @@ async function ensureSchema() {
         `alter table staff_users add column if not exists locked_until timestamptz`,
         `create table if not exists admin_credentials (id integer primary key default 1, login_id text unique not null, password_hash text not null, failed_attempts integer not null default 0, locked_until timestamptz)`,
       `alter table orders add column if not exists quantity integer not null default 1`,
-      `insert into events (slug,name,date,venue,description) values ('new-year-inferno','NEW YEAR INFERNO – New Year’s Eve 2026','2026-12-31T19:00:00+05:30','The Mirror Room, Bengaluru','Shine. Dance. Enjoy.') on conflict (slug) do nothing`,
+      ...bookingSchema,
+      `insert into events (slug,name,date,venue,description) values ('new-year-inferno','NEW YEAR INFERNO – New Year’s Eve 2026','2026-12-31T19:00:00+05:30','Banashankari Layout, Davangere','Shine. Dance. Enjoy.') on conflict (slug) do nothing`,
       `insert into ticket_types (event_id,name,price_paise,inventory,benefits) select id,'General Access',139900,500,'Dance floor access · welcome drink' from events where slug='new-year-inferno' and not exists (select 1 from ticket_types where name='General Access')`,
-      `insert into ticket_types (event_id,name,price_paise,inventory,benefits) select id,'VIP Experience',189900,150,'Priority entry · premium bar access' from events where slug='new-year-inferno' and not exists (select 1 from ticket_types where name='VIP Experience')`,
     ]
     for (const statement of statements) await sql.query(statement)
+    await sql`insert into inferno_payment_settings (id, profile) values (1, ${initialProfile()}) on conflict (id) do nothing`
     await sql.query(
       'insert into admin_credentials (id,login_id,password_hash) values ($1,$2,$3) on conflict (id) do nothing',
       [1, process.env.ADMIN_LOGIN_ID || 'admin', passwordHash(process.env.ADMIN_PASSWORD || randomBytes(32).toString('hex'))],
@@ -87,6 +100,8 @@ type CmsEvent = {
   editionSubtitle?: string
   tagline?: string
   date?: string
+  endDate?: string
+  bookingCutoff?: string
   timeLabel?: string
   venue?: string
   neighborhood?: string
@@ -119,7 +134,7 @@ type CmsEvent = {
 
 async function syncSanityEventAndTickets(): Promise<{ event: CmsEvent; eventId: string }> {
   const query = encodeURIComponent(`*[_type == "event" && published == true && !(_id in path("drafts.**"))][0]{
-    _id, title, editionSubtitle, tagline, date, timeLabel, venue, neighborhood, city, address, posterUrl,
+    _id, title, editionSubtitle, tagline, date, endDate, bookingCutoff, timeLabel, venue, neighborhood, city, address, posterUrl,
     "posterAssetUrl": posterImage.asset->url, mapsUrl,
     ageRestriction, saleStatus, checkoutForm, "slug": slug.current,
     "siteSettings": *[_type == "siteSettings"][0]{brandName, organizerName, contactPhone, instagramHandle},
@@ -134,7 +149,7 @@ async function syncSanityEventAndTickets(): Promise<{ event: CmsEvent; eventId: 
   if (!event?._id) throw new Error('No published event is available in Sanity')
 
   const eventName = [event.title, event.editionSubtitle].filter(Boolean).join(' – ') || 'NEW YEAR INFERNO'
-  const venue = [event.venue, event.neighborhood, event.city].filter(Boolean).join(', ') || 'The Mirror Room, Bengaluru'
+  const venue = eventVenue(event).fullAddress
   const eventRows = await sql`
     insert into events (slug,name,date,venue,description,published)
     values ('new-year-inferno',${eventName},${event.date || '2026-12-31T13:30:00.000Z'},${venue},${event.tagline || ''},true)
@@ -160,13 +175,13 @@ async function syncSanityEventAndTickets(): Promise<{ event: CmsEvent; eventId: 
     if (existing) {
       await sql`
         update ticket_types
-        set sanity_id=${ticket._id},name=${ticket.name.trim()},badge=${ticket.badge || null},sort_order=${Math.floor(Number(ticket.sortOrder) || 99)},
+        set sanity_id=${ticket._id},name=${ticket.name.trim()},badge=${ticket.badge || null},sort_order=${Math.floor(Number(ticket.sortOrder ?? 99))},
           price_paise=${pricePaise},inventory=${inventory},benefits=${benefits},active=${isActive}
         where id=${existing.id}`
     } else {
       await sql`
         insert into ticket_types (event_id,sanity_id,name,badge,sort_order,price_paise,inventory,benefits,active)
-        values (${eventId},${ticket._id},${ticket.name.trim()},${ticket.badge || null},${Math.floor(Number(ticket.sortOrder) || 99)},${pricePaise},${inventory},${benefits},${isActive})
+        values (${eventId},${ticket._id},${ticket.name.trim()},${ticket.badge || null},${Math.floor(Number(ticket.sortOrder ?? 99))},${pricePaise},${inventory},${benefits},${isActive})
         on conflict (sanity_id) where sanity_id is not null do update set
           name=excluded.name,badge=excluded.badge,sort_order=excluded.sort_order,price_paise=excluded.price_paise,
           inventory=excluded.inventory,benefits=excluded.benefits,active=excluded.active`
@@ -194,26 +209,33 @@ const CORS_HEADERS = {
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...CORS_HEADERS },
   })
 
 const body = async (request: Request) => await request.json().catch(() => ({}))
-const ticketNumber = () => `INF-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
-const sign = (value: string) =>
-  createHmac('sha256', process.env.ADMIN_TOKEN_SECRET || 'inferno-test-secret').update(value).digest('hex')
+const sign = (value: string) => {
+  const secret = process.env.ADMIN_TOKEN_SECRET
+  if (!secret) throw new Error('Server signing key is missing')
+  return createHmac('sha256', secret).update(value).digest('hex')
+}
 const makeToken = (role: string, subject = '') => {
     const payload = `${role}.${subject}.${Date.now() + 6 * 60 * 60 * 1000}`
   return `${payload}.${sign(payload)}`
 }
 const authorized = async (request: Request, roles: string[]) => {
   const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || ''
-  const [role, subject, expiry, signature] = token.split('.')
+  const parts = token.split('.')
+  const role = parts.shift() || ''
+  const signature = parts.pop()
+  const expiry = parts.pop()
+  const subject = parts.join('.')
   const payload = `${role}.${subject}.${expiry}`
-  if (!role || !expiry || !signature || !roles.includes(role) || Number(expiry) < Date.now()) return false
-  const expected = sign(payload)
-  if (signature.length !== expected.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return false
+  if (!process.env.ADMIN_TOKEN_SECRET || !role || !expiry || !signature || !roles.includes(role) || !/^\d+$/.test(expiry) || Number(expiry) < Date.now()) return false
+  if (!signatureMatches(process.env.ADMIN_TOKEN_SECRET, payload, signature)) return false
   if (role === 'staff') {
-    const rows = await sql`select active from staff_users where login_id=${subject} and role='staff' limit 1`
+    // Sessions belong to an account, even when its old login name is reused.
+    if (!subject.startsWith('account:')) return false
+    const rows = await sql`select active from staff_users where id::text=${subject.slice(8)} and role='staff' limit 1`
     return Boolean(rows[0]?.active)
   }
   return true
@@ -225,49 +247,6 @@ const passwordMatches = (password: string, stored: string) => {
   if (!salt || !hash) return false
   const actual = scryptSync(password, salt, 64).toString('hex')
   return actual.length === hash.length && timingSafeEqual(Buffer.from(actual), Buffer.from(hash))
-}
-
-function safePdfText(value: unknown, fallback = '-'): string {
-  const raw = String(value ?? fallback)
-    .replace(/₹/g, 'INR ')
-    .replace(/[•]/g, '·')
-    .replace(/[—]/g, '-')
-    .replace(/[^\x20-\x7E\xA0-\xFF]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return raw || fallback
-}
-
-type TicketRenderData = {
-  number: string
-  qrToken: string
-  name: string
-  email: string
-  mobile?: string
-  city?: string
-  type: string
-  badge?: string
-  benefits?: string[]
-  amount: number
-  event?: TicketEventSnapshot
-}
-
-type TicketEventSnapshot = {
-  title?: string
-  brandName?: string
-  organizerName?: string
-  editionSubtitle?: string
-  tagline?: string
-  date?: string
-  timeLabel?: string
-  venue?: string
-  neighborhood?: string
-  city?: string
-  address?: string
-  posterUrl?: string
-  ageRestriction?: string
-  contactPhone?: string
-  instagramHandle?: string
 }
 
 function asRecord(value: unknown): Record<string, any> {
@@ -282,480 +261,8 @@ function asRecord(value: unknown): Record<string, any> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {}
 }
 
-function ticketDateTime(event: TicketEventSnapshot = {}): string {
-  const date = event.date ? new Date(event.date) : new Date('2026-12-31T19:00:00+05:30')
-  const dateLabel = Number.isNaN(date.getTime())
-    ? '31 December 2026'
-    : new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(date)
-  return `${dateLabel} · ${event.timeLabel || '7:00 PM onwards'}`
-}
-
 function escapeHtml(value: unknown): string {
   return safePdfText(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
-}
-
-type QrColors = {
-  night: ReturnType<typeof rgb>
-  bronze: ReturnType<typeof rgb>
-  gold: ReturnType<typeof rgb>
-  lightGold: ReturnType<typeof rgb>
-  cream: ReturnType<typeof rgb>
-}
-
-function drawCreativeQr(
-  page: any,
-  payload: string,
-  boxX: number,
-  boxY: number,
-  boxSize: number,
-  serifBold: any,
-  colors: QrColors,
-) {
-  const { night, bronze, gold, lightGold, cream } = colors
-  const qr = QRCode.create(payload, { errorCorrectionLevel: 'H' })
-  const count = qr.modules.size
-  const data = qr.modules.data
-  const quiet = 2.4
-  const pad = 12
-  const innerSize = boxSize - pad * 2
-  const mod = innerSize / (count + quiet * 2)
-  const originX = boxX + pad + quiet * mod
-  const originY = boxY + boxSize - pad - quiet * mod // top-down origin in PDF coords
-
-  // Decorative subtle gold corner brackets inside cream card
-  const brLen = 14
-  const brOff = 7
-  const corners = [
-    [boxX + brOff, boxY + brOff, 1, 1],
-    [boxX + boxSize - brOff, boxY + brOff, -1, 1],
-    [boxX + brOff, boxY + boxSize - brOff, 1, -1],
-    [boxX + boxSize - brOff, boxY + boxSize - brOff, -1, -1],
-  ]
-  for (const [cx, cy, sx, sy] of corners) {
-    page.drawLine({ start: { x: cx, y: cy }, end: { x: cx + brLen * sx, y: cy }, thickness: 1.2, color: gold })
-    page.drawLine({ start: { x: cx, y: cy }, end: { x: cx, y: cy + brLen * sy }, thickness: 1.2, color: gold })
-  }
-
-  const isDark = (r: number, c: number) => {
-    if (r < 0 || c < 0 || r >= count || c >= count) return false
-    return Boolean(data[r * count + c])
-  }
-
-  const inFinder = (r: number, c: number) =>
-    (r < 7 && c < 7) || (r < 7 && c >= count - 7) || (r >= count - 7 && c < 7)
-
-  const centerMod = (count - 1) / 2
-  const badgeRadiusMods = Math.min(2.15, count * 0.072)
-  const inCenterBadge = (r: number, c: number) =>
-    Math.hypot(r - centerMod, c - centerMod) <= badgeRadiusMods + 0.35
-
-  // Data modules: organic connected espresso dots & subtle deep-roast accents (high contrast for reliable scanning)
-  const dotR = mod * 0.48
-  for (let r = 0; r < count; r++) {
-    for (let c = 0; c < count; c++) {
-      if (inFinder(r, c) || inCenterBadge(r, c) || !isDark(r, c)) continue
-      const cx = originX + (c + 0.5) * mod
-      const cy = originY - (r + 0.5) * mod
-      const edgeAccent = ((r * 7 + c * 13) % 11 === 0) && (r < 6 || r > count - 7 || c < 6 || c > count - 7)
-      const moduleColor = edgeAccent ? bronze : night
-
-      page.drawCircle({ x: cx, y: cy, size: dotR, color: moduleColor })
-
-      // Organic bridge between adjacent active neighbors while keeping rounded silhouette
-      if (isDark(r, c + 1) && !inFinder(r, c + 1) && !inCenterBadge(r, c + 1)) {
-        page.drawRectangle({
-          x: cx,
-          y: cy - dotR * 0.92,
-          width: mod,
-          height: dotR * 1.84,
-          color: moduleColor,
-        })
-      }
-      if (isDark(r + 1, c) && !inFinder(r + 1, c) && !inCenterBadge(r + 1, c)) {
-        page.drawRectangle({
-          x: cx - dotR * 0.92,
-          y: cy - mod,
-          width: dotR * 1.84,
-          height: mod,
-          color: moduleColor,
-        })
-      }
-    }
-  }
-
-  // Sculpted corner Finder Eyes preserving exact 1:1:3:1:1 monochrome ratio for fast scanning
-  const drawFinderEye = (startRow: number, startCol: number) => {
-    const eyeLeft = originX + startCol * mod
-    const eyeBottom = originY - (startRow + 7) * mod
-    const eyeSize = 7 * mod
-    const midX = eyeLeft + eyeSize / 2
-    const midY = eyeBottom + eyeSize / 2
-
-    // Outer 7x7 dark frame
-    page.drawRectangle({
-      x: eyeLeft,
-      y: eyeBottom,
-      width: eyeSize,
-      height: eyeSize,
-      color: night,
-    })
-    // Subtle corner-chamfer accent dots in gold at outer edge without touching 1:1:3:1:1 center lines
-    for (const [dx, dy] of [
-      [0, 0],
-      [eyeSize, 0],
-      [0, eyeSize],
-      [eyeSize, eyeSize],
-    ]) {
-      page.drawCircle({ x: eyeLeft + dx, y: eyeBottom + dy, size: mod * 0.22, color: gold })
-    }
-    // Inner cream moat (5x5)
-    page.drawRectangle({
-      x: eyeLeft + mod,
-      y: eyeBottom + mod,
-      width: 5 * mod,
-      height: 5 * mod,
-      color: cream,
-    })
-    // Inner 3x3 eye core + subtle inscribed gold ring inside core (safe from edge ratio detection)
-    page.drawRectangle({
-      x: eyeLeft + mod * 2,
-      y: eyeBottom + mod * 2,
-      width: 3 * mod,
-      height: 3 * mod,
-      color: night,
-    })
-    page.drawCircle({
-      x: midX,
-      y: midY,
-      size: 1.45 * mod,
-      color: night,
-    })
-    page.drawCircle({
-      x: midX,
-      y: midY,
-      size: 0.45 * mod,
-      color: gold,
-      opacity: 0.35,
-    })
-  }
-
-  drawFinderEye(0, 0)
-  drawFinderEye(0, count - 7)
-  drawFinderEye(count - 7, 0)
-
-  // Center Inferno Crest Medallion inside Level-H error-correction zone
-  const badgeCx = originX + (count * mod) / 2
-  const badgeCy = originY - (count * mod) / 2
-  const badgePx = badgeRadiusMods * mod
-  page.drawCircle({ x: badgeCx, y: badgeCy, size: badgePx + 2.2, color: cream })
-  page.drawCircle({ x: badgeCx, y: badgeCy, size: badgePx, color: night, borderColor: gold, borderWidth: 1.25 })
-  page.drawCircle({ x: badgeCx, y: badgeCy, size: badgePx - 2.6, borderColor: lightGold, borderWidth: 0.4 })
-
-  const crestTop = 'NYI'
-  const crestW = serifBold.widthOfTextAtSize(crestTop, 7.5)
-  page.drawText(crestTop, {
-    x: badgeCx - crestW / 2,
-    y: badgeCy - 2.4,
-    size: 7.5,
-    font: serifBold,
-    color: lightGold,
-  })
-}
-
-type PdfFonts = {
-  serifBold: any
-  serifItalic: any
-  sansBold: any
-  sans: any
-  monoBold: any
-}
-
-type PdfPalette = {
-  night: ReturnType<typeof rgb>
-  nightPanel: ReturnType<typeof rgb>
-  nightInset: ReturnType<typeof rgb>
-  gold: ReturnType<typeof rgb>
-  lightGold: ReturnType<typeof rgb>
-  cream: ReturnType<typeof rgb>
-  muted: ReturnType<typeof rgb>
-  goldHairline: ReturnType<typeof rgb>
-}
-
-function drawPassPage(
-  pdf: PDFDocument,
-  ticket: TicketRenderData,
-  fonts: PdfFonts,
-  palette: PdfPalette,
-  passIndex = 0,
-  passTotal = 1,
-) {
-  const page = pdf.addPage([595, 842])
-  const { serifBold, serifItalic, sansBold, sans, monoBold } = fonts
-  const { night, nightPanel, nightInset, gold, lightGold, cream, muted, goldHairline } = palette
-
-  const event = ticket.event || {}
-  const isVip = /vip/i.test(ticket.type)
-
-  // Full page night canvas
-  page.drawRectangle({ x: 0, y: 0, width: 595, height: 842, color: night })
-
-  // Outer ambient gold frame
-  page.drawRectangle({
-    x: 24,
-    y: 24,
-    width: 547,
-    height: 794,
-    color: nightPanel,
-    borderColor: gold,
-    borderWidth: 1.5,
-  })
-  // Inner hairline frame
-  page.drawRectangle({
-    x: 32,
-    y: 32,
-    width: 531,
-    height: 778,
-    borderColor: goldHairline,
-    borderWidth: 0.75,
-  })
-
-  // Corner gold accents
-  for (const [cx, cy] of [
-    [32, 810],
-    [563, 810],
-    [32, 32],
-    [563, 32],
-  ]) {
-    page.drawCircle({ x: cx, y: cy, size: 3.5, color: lightGold })
-  }
-
-  // Top Header Band
-  page.drawText(safePdfText(event.organizerName || 'SURYA GROUPS').toUpperCase() + ' PRESENTS', {
-    x: 52,
-    y: 772,
-    size: 9,
-    font: sansBold,
-    color: gold,
-  })
-  const brandTitle = safePdfText(event.brandName || event.title || 'NEW YEAR INFERNO')
-  const brandTitleSize = Math.min(30, 470 / Math.max(1, serifBold.widthOfTextAtSize(brandTitle, 30)) * 30)
-  page.drawText(brandTitle, {
-    x: 52,
-    y: 734,
-    size: brandTitleSize,
-    font: serifBold,
-    color: lightGold,
-  })
-  page.drawText(safePdfText([event.editionSubtitle, event.tagline].filter(Boolean).join('  ·  ') || "New Year's Eve 2026  ·  Shine · Dance · Enjoy"), {
-    x: 52,
-    y: 710,
-    size: 13,
-    font: serifItalic,
-    color: muted,
-  })
-
-  // Tier Pill Badge (Top Right)
-  const badgeW = 148
-  const badgeH = 30
-  const badgeX = 543 - badgeW
-  const badgeY = 736
-  page.drawRectangle({
-    x: badgeX,
-    y: badgeY,
-    width: badgeW,
-    height: badgeH,
-    color: isVip ? gold : nightInset,
-    borderColor: lightGold,
-    borderWidth: 1,
-  })
-  const tierLabel = safePdfText(ticket.badge || ticket.type).toUpperCase()
-  const tierSize = tierLabel.length > 14 ? 9.5 : 11
-  const tierWidth = sansBold.widthOfTextAtSize(tierLabel, tierSize)
-  page.drawText(tierLabel, {
-    x: badgeX + Math.max(8, (badgeW - tierWidth) / 2),
-    y: badgeY + 10.5,
-    size: tierSize,
-    font: sansBold,
-    color: isVip ? night : lightGold,
-  })
-
-  // Divider below header
-  page.drawLine({
-    start: { x: 52, y: 688 },
-    end: { x: 543, y: 688 },
-    thickness: 0.9,
-    color: goldHairline,
-  })
-
-  // Event Details Panel
-  page.drawRectangle({
-    x: 52,
-    y: 556,
-    width: 491,
-    height: 112,
-    color: nightInset,
-    borderColor: goldHairline,
-    borderWidth: 0.75,
-  })
-
-  const drawLabelVal = (label: string, val: string, x: number, y: number, valSize = 12.5) => {
-    page.drawText(label, { x, y: y + 16, size: 8.5, font: sansBold, color: gold })
-    page.drawText(safePdfText(val), { x, y, size: valSize, font: sansBold, color: cream })
-  }
-
-  const dateTime = ticketDateTime(event)
-  const venueLine = [event.venue || 'The Mirror Room', event.neighborhood, event.city].filter(Boolean).join(' · ')
-  const entryPolicy = [event.ageRestriction, 'Valid Photo ID Required'].filter(Boolean).join(' · ')
-  drawLabelVal('DATE & TIME', dateTime, 70, 628, dateTime.length > 42 ? 10.5 : 13)
-  drawLabelVal('VENUE', venueLine, 70, 582, venueLine.length > 42 ? 9.5 : 12.5)
-  drawLabelVal('ENTRY POLICY', entryPolicy, 345, 582, entryPolicy.length > 28 ? 8.5 : 11)
-
-  // Highlighted Ticket Tier Summary Bar
-  const passHeading = passTotal > 1 ? `OFFICIAL ENTRY PASS  ·  PASS ${passIndex + 1} OF ${passTotal}` : 'OFFICIAL ENTRY PASS'
-  page.drawText(passHeading, { x: 52, y: 522, size: 9, font: sansBold, color: gold })
-  page.drawText(safePdfText(ticket.type), { x: 52, y: 492, size: 22, font: serifBold, color: lightGold })
-  const benefitLine = (ticket.benefits?.length ? ticket.benefits.join(' · ') : isVip
-    ? 'Priority entry · Premium bar access · Dedicated lounge zone'
-    : 'Full dance floor access · Welcome drink included').slice(0, 82)
-  page.drawText(
-    safePdfText(benefitLine),
-    { x: 52, y: 472, size: 10.5, font: sans, color: muted },
-  )
-
-  // Perforated Ticket Stub Divider with Side Notches
-  const perfY = 442
-  for (let px = 42; px < 550; px += 12) {
-    page.drawLine({
-      start: { x: px, y: perfY },
-      end: { x: px + 6, y: perfY },
-      thickness: 1,
-      color: gold,
-    })
-  }
-  page.drawCircle({ x: 24, y: perfY, size: 11, color: night })
-  page.drawCircle({ x: 571, y: perfY, size: 11, color: night })
-
-  // Attendee & Pass Info (Left Column)
-  drawLabelVal('TICKET HOLDER', ticket.name, 52, 384, 15)
-  drawLabelVal('EMAIL', ticket.email, 52, 336, 11.5)
-  drawLabelVal('MOBILE & CITY', `${ticket.mobile || 'Verified Guest'} · ${ticket.city || 'Bengaluru'}`, 52, 288, 11.5)
-
-  page.drawText('TICKET NUMBER', { x: 52, y: 244, size: 8.5, font: sansBold, color: gold })
-  page.drawText(safePdfText(ticket.number), { x: 52, y: 222, size: 17, font: monoBold, color: lightGold })
-
-  page.drawText('AMOUNT PAID', { x: 52, y: 186, size: 8.5, font: sansBold, color: gold })
-  page.drawText(`INR ${(ticket.amount / 100).toLocaleString('en-IN')}.00`, {
-    x: 52,
-    y: 166,
-    size: 13,
-    font: sansBold,
-    color: cream,
-  })
-
-  // QR Code Box (Right Column)
-  const qrBoxX = 342
-  const qrBoxY = 194
-  const qrBoxSize = 201
-  page.drawRectangle({
-    x: qrBoxX,
-    y: qrBoxY,
-    width: qrBoxSize,
-    height: qrBoxSize,
-    color: cream,
-    borderColor: gold,
-    borderWidth: 2,
-  })
-
-  const qrPayload = ticket.qrToken || ticket.number
-  drawCreativeQr(page, qrPayload, qrBoxX, qrBoxY, qrBoxSize, serifBold, {
-    night,
-    bronze: rgb(0.24, 0.14, 0.06),
-    gold,
-    lightGold,
-    cream,
-  })
-
-  const scanLabel = 'SCAN QR AT GATE ENTRY'
-  const scanW = sansBold.widthOfTextAtSize(scanLabel, 9)
-  page.drawText(scanLabel, {
-    x: qrBoxX + (qrBoxSize - scanW) / 2,
-    y: 174,
-    size: 9,
-    font: sansBold,
-    color: lightGold,
-  })
-  const stubNo = safePdfText(ticket.number)
-  const stubW = monoBold.widthOfTextAtSize(stubNo, 9.5)
-  page.drawText(stubNo, {
-    x: qrBoxX + (qrBoxSize - stubW) / 2,
-    y: 158,
-    size: 9.5,
-    font: monoBold,
-    color: muted,
-  })
-
-  // Admission & Footer Strip
-  page.drawRectangle({
-    x: 52,
-    y: 62,
-    width: 491,
-    height: 64,
-    color: nightInset,
-    borderColor: goldHairline,
-    borderWidth: 0.75,
-  })
-  page.drawText('ADMIT ONE · NON-TRANSFERABLE · SINGLE SCAN ENTRY', {
-    x: 68,
-    y: 102,
-    size: 9,
-    font: sansBold,
-    color: lightGold,
-  })
-  const venueName = event.venue || 'The Mirror Room'
-  page.drawText(safePdfText(`Please present this pass (digital or printed) with a valid government photo ID at ${venueName}.`), {
-    x: 68,
-    y: 84,
-    size: 9,
-    font: sans,
-    color: muted,
-  })
-  page.drawText(safePdfText(`Need help? ${event.contactPhone || '+91 88844 44652'}  ·  Instagram ${event.instagramHandle || '@surya.groups'}`), {
-    x: 68,
-    y: 70,
-    size: 8.5,
-    font: sans,
-    color: gold,
-  })
-}
-
-export async function createBatchPdf(tickets: TicketRenderData[]) {
-  if (!tickets.length) throw new Error('At least one ticket is required')
-  const pdf = await PDFDocument.create()
-  const fonts: PdfFonts = {
-    serifBold: await pdf.embedFont(StandardFonts.TimesRomanBold),
-    serifItalic: await pdf.embedFont(StandardFonts.TimesRomanItalic),
-    sansBold: await pdf.embedFont(StandardFonts.HelveticaBold),
-    sans: await pdf.embedFont(StandardFonts.Helvetica),
-    monoBold: await pdf.embedFont(StandardFonts.CourierBold),
-  }
-  const palette: PdfPalette = {
-    night: rgb(0.055, 0.031, 0.020),
-    nightPanel: rgb(0.082, 0.043, 0.027),
-    nightInset: rgb(0.114, 0.063, 0.043),
-    gold: rgb(0.831, 0.647, 0.357),
-    lightGold: rgb(0.949, 0.851, 0.631),
-    cream: rgb(0.957, 0.914, 0.824),
-    muted: rgb(0.729, 0.663, 0.549),
-    goldHairline: rgb(0.42, 0.32, 0.18),
-  }
-  for (let i = 0; i < tickets.length; i++) {
-    drawPassPage(pdf, tickets[i], fonts, palette, i, tickets.length)
-  }
-  return await pdf.save()
-}
-
-export async function createPdf(ticket: TicketRenderData) {
-  return createBatchPdf([ticket])
 }
 
 async function sendEmail(
@@ -764,37 +271,10 @@ async function sendEmail(
   passNumbers: string[],
 ) {
   if (!smtpTransport || !emailFrom()) return { ok: false, skipped: true }
-  const countLabel = passNumbers.length > 1 ? `${passNumbers.length} × ${safePdfText(ticket.type)}` : safePdfText(ticket.type)
-  const event = ticket.event || {}
-  const brandName = escapeHtml(event.brandName || event.title || 'NEW YEAR INFERNO')
-  const organizerName = escapeHtml(event.organizerName || 'SURYA GROUPS')
-  const editionSubtitle = escapeHtml([event.editionSubtitle, event.tagline].filter(Boolean).join(' · ') || "New Year's Eve 2026 · Shine · Dance · Enjoy")
-  const eventDateTime = escapeHtml(ticketDateTime(event))
-  const venueLine = escapeHtml([event.venue || 'The Mirror Room', event.neighborhood, event.city].filter(Boolean).join(', '))
-  const ageRestriction = escapeHtml(event.ageRestriction || 'Valid photo ID required')
-  const html = `
-  <div style="background:#0e0805;color:#f4e9d2;padding:36px 24px;font-family:Georgia,serif;">
-    <div style="max-width:560px;margin:0 auto;background:#150b07;border:1px solid #d4a55b;padding:32px;">
-      ${event.posterUrl ? `<img src="${escapeHtml(event.posterUrl)}" alt="${brandName} event poster" width="560" style="display:block;width:100%;max-width:560px;height:auto;margin:0 auto 24px;border:1px solid rgba(242,217,161,0.22);" />` : ''}
-      <p style="margin:0 0 8px;font:600 11px/1.4 Arial,sans-serif;letter-spacing:0.24em;color:#d4a55b;text-transform:uppercase;">${organizerName} PRESENTS</p>
-      <h1 style="margin:0 0 6px;font:600 28px/1.15 Georgia,serif;color:#f2d9a1;">${brandName}</h1>
-      <p style="margin:0 0 24px;font:italic 15px/1.4 Georgia,serif;color:#baa98c;">${editionSubtitle}</p>
-      <hr style="border:0;border-top:1px solid rgba(242,217,161,0.22);margin:0 0 22px;" />
-      <p style="margin:0 0 14px;font:400 15px/1.6 Arial,sans-serif;color:#f4e9d2;">Hi <strong>${escapeHtml(ticket.name)}</strong>, your <strong>${escapeHtml(countLabel)}</strong> pass is confirmed.</p>
-      <div style="background:#1c0f0a;border:1px solid rgba(242,217,161,0.25);padding:16px 18px;margin:0 0 22px;font-family:Arial,sans-serif;">
-        <p style="margin:0 0 6px;font-size:12px;color:#d4a55b;letter-spacing:0.12em;">TICKET NUMBER${passNumbers.length > 1 ? 'S' : ''}</p>
-        <p style="margin:0 0 12px;font-size:18px;font-weight:700;color:#f2d9a1;font-family:monospace;">${passNumbers.map(escapeHtml).join(' · ')}</p>
-        <p style="margin:0;font-size:13px;color:#baa98c;">${eventDateTime}<br/>${venueLine} · ${ageRestriction}</p>
-      </div>
-      <p style="margin:0;font:400 13px/1.6 Arial,sans-serif;color:#baa98c;">Your Ticket is attached to this email. Present it at the gate on your phone or printed.</p>
-    </div>
-  </div>`
-  await smtpTransport.sendMail({
-    from: { name: 'NEW YEAR INFERNO', address: emailFrom() },
+  const delivery = await smtpTransport.sendMail({
+    from: { name: 'New Year Inferno', address: emailFrom() },
     to: ticket.email,
-    subject: `Your NEW YEAR INFERNO Pass · ${passNumbers[0]}`,
-    html,
-    text: `Hi ${ticket.name}, your ${countLabel} pass is confirmed. Ticket number${passNumbers.length > 1 ? 's' : ''}: ${passNumbers.join(', ')}. Your Ticket is attached to this email. Present it at the gate on your phone or printed.`,
+    ...ticketEmail(ticket, passNumbers),
     attachments: pdfs.map(p => ({
       filename: p.filename,
       content: Buffer.from(p.content),
@@ -803,23 +283,44 @@ async function sendEmail(
     disableFileAccess: true,
     disableUrlAccess: true,
   })
-  return { ok: true }
+  return { ok: !!delivery.accepted?.length }
+}
+
+async function paymentSettings() {
+  const [row] = await sql`select profile, revision, changed_at from inferno_payment_settings where id = 1`
+  if (!row || !isProfile(row.profile)) throw new Error('Payment configuration is unavailable')
+  return { profile: row.profile, revision: Number(row.revision), changedAt: row.changed_at }
+}
+
+async function orderGateway(orderId: string) {
+  if (!orderId) return null
+  const [row] = await sql`select payment_profile, verified_email, verified_mobile, amount_paise from orders where razorpay_order_id=${orderId} limit 1`
+  if (!row) return null
+  const profile = row.payment_profile ?? legacyOrderProfile(orderId)
+  if (!isProfile(profile)) return null
+  const gateway = paymentKeys(profile)
+  return gateway.issue ? null : { ...gateway, amount: Number(row.amount_paise), owner: row.verified_email, legacyMobile: row.verified_mobile }
+}
+
+async function completePayment(orderId: string, paymentId: string | null, gateway: ReturnType<typeof paymentKeys>) {
+  if (gateway.mode === 'test') {
+    await sql`update orders set status='test_paid' where razorpay_order_id=${orderId}
+      and status='created' and (payment_profile=${gateway.profile} or payment_profile is null)`
+    return { test: true, status: 'test_paid' }
+  }
+  return fulfillPaidOrder(orderId, paymentId)
 }
 
 async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | null) {
-  const orders = await sql`
-    update orders
-    set status='paid', razorpay_payment_id=coalesce(${paymentId}, razorpay_payment_id), paid_at=now()
-    where razorpay_order_id=${razorpayOrderId} and status <> 'paid'
-    returning *`
-
-  if (!orders[0]) {
+  const [result] = await sql`select inferno_fulfill(${razorpayOrderId}, ${paymentId}) as outcome`
+  if (result.outcome === 'payment_review') return { status: 'payment_review', tickets: [] }
+  if (result.outcome !== 'issued') {
     const existing = await sql`
       select t.ticket_number, t.qr_token
       from orders o
       join tickets t on t.order_id = o.id
       where o.razorpay_order_id=${razorpayOrderId}
-      order by t.created_at asc`
+      order by t.table_slot,t.created_at asc`
     if (existing.length) {
       const tickets = existing.map((t: any) => ({
         ticketNumber: t.ticket_number,
@@ -842,12 +343,21 @@ async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | nul
     return { duplicate: true, ticketNumber: null, qrToken: null, downloadUrl: null, bundleDownloadUrl: null, tickets: [] }
   }
 
-  const order = orders[0]
-  const qty = Math.max(1, Math.min(20, Number(order.quantity || 1)))
-  if (order.ticket_type_id) {
-    await sql`update ticket_types set sold = sold + ${qty} where id=${order.ticket_type_id}`
-  }
-  const types = await sql`select name, badge, price_paise, benefits from ticket_types where id=${order.ticket_type_id}`
+  const [order] = await sql`select * from orders where razorpay_order_id=${razorpayOrderId}`
+  return deliverPasses(order)
+}
+
+function expectedPasses(order: Record<string, any>) {
+  return Number(order.quantity) * (asRecord(order.ticket_snapshot).passesPerUnit === 6 ? 6 : 1)
+}
+
+async function deliverPasses(order: Record<string, any>) {
+  const razorpayOrderId = order.razorpay_order_id
+  const tickets = await sql`select id, ticket_number, qr_token, table_slot from tickets where order_id=${order.id}
+    order by table_slot, created_at, ticket_number`
+  const qty = tickets.length
+  if (!qty || qty !== expectedPasses(order)) throw Error('Pass count mismatch')
+  const types = await sql`select name, badge, benefits from ticket_types where id=${order.ticket_type_id}`
   const eventSnapshot = asRecord(order.event_snapshot) as TicketEventSnapshot
   const ticketSnapshot = asRecord(order.ticket_snapshot)
   const typeName = String(ticketSnapshot.name || types[0]?.name || 'General Access')
@@ -855,18 +365,13 @@ async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | nul
   const benefits = Array.isArray(ticketSnapshot.benefits)
     ? ticketSnapshot.benefits.map((value: unknown) => String(value))
     : String(types[0]?.benefits || '').split(' · ').filter(Boolean)
-  const unitAmount = Number(ticketSnapshot.pricePaise || Math.round(Number(order.amount_paise) / qty))
 
   const createdTickets: Array<{ id: string; ticketNumber: string; qrToken: string; downloadUrl: string }> = []
   const renderList: TicketRenderData[] = []
 
-  for (let i = 0; i < qty; i++) {
-    const number = ticketNumber()
-    const qrToken = randomUUID()
-    const created = await sql`
-      insert into tickets (order_id, ticket_number, qr_token)
-      values (${order.id}, ${number}, ${qrToken})
-      returning id`
+  for (const ticket of tickets) {
+    const number = ticket.ticket_number
+    const qrToken = ticket.qr_token
     const renderData: TicketRenderData = {
       number,
       qrToken,
@@ -875,39 +380,32 @@ async function fulfillPaidOrder(razorpayOrderId: string, paymentId: string | nul
       mobile: order.mobile,
       city: order.city,
       type: typeName,
+      tableLabel: tableLabel(order.id, ticket.table_slot),
       badge: typeBadge,
       benefits,
-      amount: unitAmount,
       event: eventSnapshot,
     }
     renderList.push(renderData)
     createdTickets.push({
-      id: created[0].id,
+      id: ticket.id,
       ticketNumber: number,
       qrToken,
       downloadUrl: `/tickets/download?ticketNumber=${encodeURIComponent(number)}&token=${encodeURIComponent(qrToken)}`,
     })
   }
 
-  const combinedPdf = await createBatchPdf(renderList)
   const pdfFilename =
     qty > 1 ? `${createdTickets[0].ticketNumber}-all-${qty}-passes.pdf` : `${createdTickets[0].ticketNumber}.pdf`
   const bundleDownloadUrl =
     qty > 1
       ? `/tickets/download?orderId=${encodeURIComponent(razorpayOrderId)}&token=${encodeURIComponent(createdTickets[0].qrToken)}`
       : createdTickets[0].downloadUrl
-
-  const mail = await sendEmail(
-    renderList[0],
-    [{ filename: pdfFilename, content: combinedPdf }],
-    createdTickets.map(t => t.ticketNumber),
-  ).catch(() => ({ ok: false }))
-
-  for (const t of createdTickets) {
-    await sql`update tickets set email_status=${mail.ok ? 'sent' : 'failed'} where id=${t.id}`
-  }
-
+  const mail = await createBatchPdf(renderList).then(content => sendEmail(
+    renderList[0], [{ filename: pdfFilename, content }], createdTickets.map(t => t.ticketNumber),
+  )).catch(() => ({ ok: false }))
+  await sql`update tickets set email_status=${mail.ok ? 'sent' : 'failed'} where order_id=${order.id}`
   return {
+    emailSent: mail.ok,
     duplicate: false,
     ticketNumber: createdTickets[0].ticketNumber,
     qrToken: createdTickets[0].qrToken,
@@ -948,6 +446,9 @@ export default async function api(request: Request): Promise<Response> {
 
   await ensureSchema()
 
+  const walletFile = url.pathname === '/customer/download' || url.pathname === '/customer/qr'
+  if (url.pathname.startsWith('/customer/') && !walletFile) return customerApi(sql, request, url.pathname, smtpTransport, emailFrom())
+
   if (url.pathname === '/admin/login' && request.method === 'POST') {
     const input = await body(request)
     const rows = await sql`select * from admin_credentials where id=1 limit 1`
@@ -978,7 +479,31 @@ export default async function api(request: Request): Promise<Response> {
       return json({ error: attempts >= 8 ? 'Account locked. Try again in 15 minutes.' : 'Invalid staff credentials', attemptsRemaining: Math.max(0, 8 - attempts) }, attempts >= 8 ? 423 : 401)
     }
     await sql`update staff_users set failed_attempts=0, locked_until=null where id=${account.id}`
-    return json({ token: makeToken('staff', account.login_id), role: 'staff', name: account.display_name || account.login_id })
+    return json({ token: makeToken('staff', 'account:' + account.id), role: 'staff', name: account.display_name || account.login_id })
+  }
+
+  if (url.pathname === '/admin/payments') {
+    if (!(await authorized(request, ['admin']))) return json({ error: 'Admin sign-in required' }, 401)
+    const options = profileOptions()
+    if (request.method === 'GET') return json({ ...await paymentSettings(), options })
+    if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
+    const input = await body(request)
+    if (!isProfile(input?.profile) || !Number.isSafeInteger(input.revision) || input.confirm !== input.profile) {
+      return json({ error: 'Confirm the selected gateway and mode.' }, 400)
+    }
+    if (paymentKeys(input.profile).issue) return json({ error: 'Gateway settings are incomplete.' }, 422)
+    const [row] = await sql`update inferno_payment_settings
+      set profile=${input.profile}, revision=revision+1, changed_at=now()
+      where id=1 and revision=${input.revision}
+      returning profile, revision, changed_at`
+    if (!row) return json({ error: 'Another admin changed checkout. Refresh and confirm the new selection.' }, 409)
+    return json({ profile: row.profile, revision: Number(row.revision), changedAt: row.changed_at, options })
+  }
+
+  if (url.pathname === '/payments/status' && request.method === 'GET') {
+    const { profile, revision } = await paymentSettings()
+    const gateway = paymentKeys(profile)
+    return json({ profile, revision, ready: !gateway.issue })
   }
 
   if (url.pathname === '/admin/overview' && request.method === 'GET') {
@@ -988,13 +513,21 @@ export default async function api(request: Request): Promise<Response> {
     } catch {
       return json({ error: 'Sanity ticket data is temporarily unavailable.' }, 503)
     }
-    const [summaryRow] = await sql`
+    // Orders from before the December 20 test reset have no gateway profile.
+    // Keep pre-reset checkouts in history unless they have a valid pass again.
+    const historical = `(o.payment_profile is null
+      and o.created_at < timestamptz '2026-12-20 00:00:00+00'
+      and not exists (select 1 from tickets existing where existing.order_id=o.id))`
+    const current = `coalesce(o.payment_profile,'') not like '%:test'
+      and o.status <> 'test_paid' and not ${historical}`
+    const historyView = url.searchParams.get('view') === 'history'
+    const [summaryRow] = await sql.query(`
       select
         count(*)::int as total_orders,
         count(*) filter (where status='paid')::int as paid_orders,
         count(*) filter (where status='created')::int as pending_orders,
         coalesce(sum(amount_paise) filter (where status='paid'), 0)::bigint as total_revenue_paise
-      from orders`
+      from orders o where ${current}`)
     const [ticketRow] = await sql`
       select
         count(*)::int as total_tickets,
@@ -1004,9 +537,9 @@ export default async function api(request: Request): Promise<Response> {
       select id, name, price_paise, inventory, sold, benefits, active
       from ticket_types
       order by price_paise asc`
-    const orders = await sql`
+    const orders = await sql.query(`
       select
-        o.id, o.razorpay_order_id, o.razorpay_payment_id, o.status,
+        o.id, o.status,
         o.customer_name, o.email, o.mobile, o.city, o.gender, o.custom_fields,
         o.amount_paise, o.created_at, o.paid_at,
         tt.name as ticket_type,
@@ -1014,8 +547,9 @@ export default async function api(request: Request): Promise<Response> {
       from orders o
       left join ticket_types tt on tt.id = o.ticket_type_id
       left join tickets t on t.order_id = o.id
-      order by o.created_at desc
-      limit 150`
+      where ${historyView ? historical : current}
+      order by o.created_at desc, t.ticket_number
+      limit 150`)
     const staff = await sql`
       select id, login_id, display_name, email, role, active, created_at
       from staff_users
@@ -1032,9 +566,31 @@ export default async function api(request: Request): Promise<Response> {
         activeStaffCount: staff.filter((s: any) => s.active).length,
       },
       ticketTypes,
+      orderView: historyView ? 'history' : 'current',
       orders,
       staff,
     })
+  }
+
+  if (url.pathname === '/admin/recover' && request.method === 'POST') {
+    if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
+    const { id } = await body(request)
+    const [order] = await sql`select * from orders where id::text=${String(id)}
+      and status in ('paid','payment_review') and coalesce(payment_profile,'') not like '%:test'`
+    if (!order) return json({ error: 'No confirmed payment found' }, 404)
+    const result = await fulfillPaidOrder(order.razorpay_order_id, null)
+    if ('status' in result && result.status === 'payment_review') {
+      return json({ error: 'No capacity. Please review this payment with the organiser.' }, 409)
+    }
+    if ('duplicate' in result && result.duplicate) {
+      const claimed = await sql`update tickets set email_status='sending' where order_id=${order.id}
+        and (email_status='failed' or (email_status='pending' and created_at < now()-interval '5 minutes'))
+        returning id`
+      if (!claimed.length) return json({ error: 'Delivery already completed or in progress.' }, 409)
+      const delivery = await deliverPasses(order)
+      return json({ emailSent: delivery.emailSent })
+    }
+    return json({ emailSent: 'emailSent' in result && result.emailSent })
   }
 
   if (url.pathname === '/admin/staff' && request.method === 'GET') {
@@ -1053,6 +609,16 @@ export default async function api(request: Request): Promise<Response> {
       values (${input.email || input.loginId},${input.loginId},${input.displayName || input.loginId},${passwordHash(input.password)},'staff')
       returning id,login_id,display_name,email,role,active`
     return json(rows[0], 201)
+  }
+
+  if (url.pathname === '/admin/staff/remove' && request.method === 'POST') {
+    if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
+    const { id, confirm } = await body(request)
+    if (!id || typeof id !== 'string' || confirm !== id) {
+      return json({ error: 'Confirm the selected staff account.' }, 400)
+    }
+    const [removed] = await sql`delete from staff_users where id::text=${id} and role='staff' returning id`
+    return removed ? json({ ok: true }) : json({ error: 'Staff account not found' }, 404)
   }
 
   if (url.pathname === '/admin/staff/toggle' && request.method === 'POST') {
@@ -1084,7 +650,9 @@ export default async function api(request: Request): Promise<Response> {
     }
     return json(
       await sql`
-        select e.*, coalesce(json_agg(t order by t.price_paise) filter (where t.id is not null),'[]') as ticket_types
+        select e.*, coalesce(json_agg(to_jsonb(t) || jsonb_build_object('held',
+          (select coalesce(sum(quantity),0) from orders where ticket_type_id=t.id and status='created' and hold_until>now()))
+          order by t.sort_order, t.price_paise) filter (where t.id is not null and t.active),'[]') as ticket_types
         from events e
         left join ticket_types t on t.event_id=e.id
         where e.published=true
@@ -1095,8 +663,24 @@ export default async function api(request: Request): Promise<Response> {
 
   if (url.pathname === '/orders' && request.method === 'POST') {
     const input = await body(request)
+    const { profile, revision } = await paymentSettings()
+    const gateway = paymentKeys(profile)
+    if (gateway.issue) return json({ error: 'Checkout is temporarily unavailable.' }, 503)
+    if ((input.paymentRevision != null && input.paymentRevision !== revision) ||
+        (input.paymentProfile != null && input.paymentProfile !== profile)) {
+      return json({ code: 'GATEWAY_CHANGED', error: 'Checkout changed. Review the payment option before submitting again.' }, 409)
+    }
+    if (gateway.mode === 'test' && (input.paymentProfile !== profile || !(await authorized(request, ['admin'])))) {
+      return json({ error: 'Public bookings are paused for testing.' }, 403)
+    }
     if (!input.name || !input.email || !input.mobile) {
       return json({ error: 'Name, email, and mobile are required' }, 400)
+    }
+    const email = normalizeEmail(input.email)
+    if (!email) return json({ error: 'Enter a valid email address' }, 400)
+    const verifiedEmail = await customerEmail(sql, request)
+    if (!verifiedEmail || verifiedEmail !== email) {
+      return json({ code: 'EMAIL_REQUIRED', error: 'Please verify your email address before payment.' }, 401)
     }
     let cms: { event: CmsEvent; eventId: string }
     try {
@@ -1104,23 +688,23 @@ export default async function api(request: Request): Promise<Response> {
     } catch {
       return json({ error: 'Ticket prices are temporarily unavailable. Please try again.' }, 503)
     }
-    const { event } = cms
+    const { event, eventId } = cms
+    const clock = eventClock(event)
+    if (clock.closed) return json({ error: 'Online booking has closed for this event.' }, 409)
     const saleStatus = event.saleStatus || 'open'
     if (saleStatus !== 'open') {
       return json({ error: saleStatus === 'coming_soon' ? 'Ticket sales have not opened yet' : 'Ticket sales are closed' }, 409)
     }
 
     const maxQuantity = Math.max(1, Math.min(20, Math.floor(Number(event.checkoutForm?.maxQuantity) || 5)))
-    const requestedQty = Number(input.quantity || 1)
+    const requestedQty = Number(input.quantity ?? 1)
     if (!Number.isInteger(requestedQty) || requestedQty < 1 || requestedQty > maxQuantity) {
       return json({ error: `Choose between 1 and ${maxQuantity} tickets` }, 400)
     }
     const qty = requestedQty
-    const email = String(input.email).trim()
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: 'Enter a valid email address' }, 400)
     const form = event.checkoutForm || {}
     const mobile = String(input.mobile).replace(/\D/g, '')
-    if (mobile.length < 10 || mobile.length > 15) return json({ error: 'Enter a valid mobile number' }, 400)
+    if (!/^[6-9]\d{9}$/.test(mobile)) return json({ error: 'Enter a valid mobile number' }, 400)
     if (form.showCity !== false && form.requireCity !== false && !String(input.city || '').trim()) {
       return json({ error: 'City is required' }, 400)
     }
@@ -1163,21 +747,27 @@ export default async function api(request: Request): Promise<Response> {
         return json({ error: `${field.label || 'This field'} is required` }, 400)
       }
     }
+    const requestedId = String(input.ticketTypeId || '')
+    const requestedName = String(input.ticketTypeName || '').trim()
+    const tier = event.ticketTypes?.find(t => t.active !== false && t.tierCode === requestedId)
     const type = await sql`
       select * from ticket_types
-      where (
-        id::text=${input.ticketTypeId || ''}
-        or lower(name)=lower(coalesce(${input.ticketTypeName || null}, case when ${input.ticketTypeId}='general' then 'General Access' when ${input.ticketTypeId}='vip' then 'VIP Experience' else '' end))
-      )
-      and active=true
+      where event_id=${eventId} and active=true and
+        (id::text=${requestedId} or sanity_id=${tier?._id || requestedId}
+        or (${!requestedId} and lower(name)=lower(${requestedName})))
       limit 1`
-    if (!type[0]) return json({ error: 'Ticket type unavailable' }, 400)
+    const product = event.ticketTypes?.find(t => t.active !== false && t._id === type[0]?.sanity_id)
+    if (!type[0] || !product) return json({ error: 'Ticket type unavailable' }, 400)
     if (Number(type[0].sold) + qty > Number(type[0].inventory)) {
       return json({ error: `${type[0].name} does not have enough passes remaining` }, 409)
     }
 
     const unitPrice = Number(type[0].price_paise)
-    const amount = unitPrice * qty
+    if (input.expectedPrice != null && input.expectedPrice !== unitPrice)
+      return json({ error: 'The price changed. Refresh the ticket list before booking.' }, 409)
+    const baseAmount = unitPrice * qty
+    const processingFee = Math.round(baseAmount * 0.0236)
+    const amount = baseAmount + processingFee
     if (!Number.isSafeInteger(amount) || amount <= 0) return json({ error: 'Invalid ticket amount' }, 503)
     const eventSnapshot = {
       title: event.title,
@@ -1199,22 +789,25 @@ export default async function api(request: Request): Promise<Response> {
     }
     const ticketSnapshot = {
       sanityId: type[0].sanity_id,
+      passesPerUnit: product.tierCode === 'vvip' ? 6 : 1,
       name: type[0].name,
       badge: type[0].badge,
       pricePaise: unitPrice,
+      baseAmountPaise: baseAmount,
+      processingFeePaise: processingFee,
       benefits: String(type[0].benefits || '').split(' · ').filter(Boolean),
     }
-    const useCashfree = (process.env.PAYMENT_PROVIDER || 'razorpay').toLowerCase() === 'cashfree'
+    const useCashfree = gateway.provider === 'cashfree'
     let providerOrderId = ''
     let paymentSessionId = ''
     let order: any
     if (useCashfree) {
       const orderId = `inf_${Date.now()}_${randomUUID().slice(0, 8)}`
-      const cf = await fetch(`${cashfreeBaseUrl()}/orders`, {
+      const cf = await fetch(`${gateway.url}/orders`, {
         method: 'POST',
         headers: {
-          'x-client-id': process.env.CASHFREE_APP_ID || '',
-          'x-client-secret': process.env.CASHFREE_SECRET_KEY || '',
+          'x-client-id': gateway.id,
+          'x-client-secret': gateway.secret,
           'x-api-version': process.env.CASHFREE_API_VERSION || '2025-01-01',
           accept: 'application/json',
           'content-type': 'application/json',
@@ -1225,7 +818,7 @@ export default async function api(request: Request): Promise<Response> {
           order_currency: 'INR',
           customer_details: { customer_id: `inf_${randomUUID()}`, customer_name: String(input.name).trim(), customer_email: email, customer_phone: mobile },
           order_note: `${qty}x ${type[0].name}`,
-          order_meta: { return_url: `${url.origin}/tickets.html?cashfree_order_id={order_id}` },
+          order_meta: { return_url: `${process.env.CHECKOUT_RETURN_ORIGIN || 'https://newyearinferno.in'}/tickets.html?cashfree_order_id={order_id}` },
         }),
       })
       order = await cf.json()
@@ -1233,7 +826,7 @@ export default async function api(request: Request): Promise<Response> {
       providerOrderId = order.order_id
       paymentSessionId = order.payment_session_id
     } else {
-      const auth = btoa(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`)
+      const auth = btoa(`${gateway.id}:${gateway.secret}`)
       const rp = await fetch('https://api.razorpay.com/v1/orders', {
         method: 'POST',
         headers: { Authorization: `Basic ${auth}`, 'content-type': 'application/json' },
@@ -1245,138 +838,160 @@ export default async function api(request: Request): Promise<Response> {
     }
 
     const saved = await sql`
-      insert into orders (razorpay_order_id,status,customer_name,email,mobile,gender,date_of_birth,city,custom_fields,event_snapshot,ticket_snapshot,amount_paise,ticket_type_id,quantity)
-      values (${providerOrderId},'created',${String(input.name).trim()},${email},${mobile},${input.gender || null},${dateOfBirth || null},${String(input.city || '').trim()},${JSON.stringify(customFields)}::jsonb,${JSON.stringify(eventSnapshot)}::jsonb,${JSON.stringify(ticketSnapshot)}::jsonb,${amount},${type[0].id},${qty})
+      insert into orders (payment_profile,razorpay_order_id,status,customer_name,email,mobile,verified_email,gender,date_of_birth,city,custom_fields,event_snapshot,ticket_snapshot,amount_paise,ticket_type_id,quantity,hold_until)
+      select ${profile},${providerOrderId},'created',${String(input.name).trim()},${email},${mobile},${verifiedEmail},${input.gender || null},${dateOfBirth || null},${String(input.city || '').trim()},${JSON.stringify(customFields)}::jsonb,${JSON.stringify(eventSnapshot)}::jsonb,${JSON.stringify(ticketSnapshot)}::jsonb,${amount},${type[0].id},${qty},
+        case when ${gateway.mode}='live' then clock_timestamp()+interval '15 minutes' end
+      where inferno_available(${type[0].id},${qty},${unitPrice},${new Date(clock.cutoff).toISOString()})
       returning id`
+    if (!saved.length) return json({ error: 'Availability changed. Refresh the ticket list to check the remaining passes.' }, 409)
     return json({
       orderId: providerOrderId,
       provider: useCashfree ? 'cashfree' : 'razorpay',
+      mode: gateway.mode,
       checkoutToken: useCashfree ? null : sign(`checkout.${providerOrderId}`),
-      cashfreeEnv: useCashfree ? ((process.env.CASHFREE_ENV || 'sandbox').toLowerCase() === 'production' ? 'production' : 'sandbox') : null,
+      cashfreeEnv: useCashfree ? gateway.cashfreeEnv : null,
       paymentSessionId: paymentSessionId || null,
       amount,
+      baseAmount,
+      processingFee,
       quantity: qty,
       currency: 'INR',
       orderRecordId: saved[0].id,
-      keyId: useCashfree ? null : process.env.RAZORPAY_KEY_ID,
+      keyId: useCashfree ? null : gateway.id,
     })
+  }
+
+  if (url.pathname === '/orders/cancel' && request.method === 'POST') {
+    const owner = await customerEmail(sql, request)
+    const origin = request.headers.get('origin')
+    if (!owner || (origin !== url.origin && origin !== 'https://newyearinferno.in'))
+      return json({ error: 'Sign in to check your order.' }, 401)
+    const { orderId } = await body(request)
+    await sql`update orders set hold_until=null,status='cancelled'
+      where razorpay_order_id=${String(orderId)} and verified_email=${owner} and status='created'`
+    return json({ ok: true })
   }
 
   if (url.pathname === '/orders/verify' && request.method === 'POST') {
     const input = await body(request)
-    if ((process.env.PAYMENT_PROVIDER || 'razorpay').toLowerCase() === 'cashfree') {
-      const orderId = String(input.cashfree_order_id || '')
-      if (!orderId) return json({ error: 'Missing Cashfree order ID' }, 400)
-      const cf = await fetch(`${cashfreeBaseUrl()}/orders/${encodeURIComponent(orderId)}`, {
+    const cashfree = typeof input.cashfree_order_id === 'string'
+    const orderId = String((cashfree ? input.cashfree_order_id : input.razorpay_order_id) || '')
+    const gateway = await orderGateway(orderId)
+    if (!gateway || gateway.provider !== (cashfree ? 'cashfree' : 'razorpay')) {
+      return json({ error: 'Unknown order or incorrect payment provider.' }, 400)
+    }
+    // Always reconcile a valid payment, including a return after the browser session expires.
+    const paymentResult = async (paymentId: string | null) => {
+      const result = await completePayment(orderId, paymentId, gateway)
+      if (!(await ownsOrder(sql, request, gateway.owner, gateway.legacyMobile))) {
+        // Strength Arena verifies Razorpay before redirecting to Inferno. It never needs the passes.
+        if (!cashfree && request.headers.get('origin') === 'https://www.strengtharena.in') {
+          return json({ ok: true, status: 'paid' })
+        }
+        return json({ code: 'EMAIL_REQUIRED', error: 'Sign in to My Tickets with your verified email.' }, 401)
+      }
+      return json({ ok: true, ...result })
+    }
+    if (cashfree) {
+      const cf = await fetch(`${gateway.url}/orders/${encodeURIComponent(orderId)}`, {
         headers: {
-          'x-client-id': process.env.CASHFREE_APP_ID || '',
-          'x-client-secret': process.env.CASHFREE_SECRET_KEY || '',
+          'x-client-id': gateway.id,
+          'x-client-secret': gateway.secret,
           'x-api-version': process.env.CASHFREE_API_VERSION || '2025-01-01',
           accept: 'application/json',
         },
       })
       const order = await cf.json()
-      if (!cf.ok || order.order_status !== 'PAID') return json({ error: 'Cashfree payment is not confirmed yet' }, 409)
-      const result = await fulfillPaidOrder(orderId, String(input.cashfree_payment_id || ''))
-      return json({ ok: true, ...result })
+      if (!cf.ok || order.order_id !== orderId || order.order_status !== 'PAID' ||
+        order.order_currency !== 'INR' || Math.round(Number(order.order_amount) * 100) !== gateway.amount) {
+        return json({ error: 'Cashfree payment is not confirmed yet' }, 409)
+      }
+      return paymentResult(null)
     }
-    const orderId = String(input.razorpay_order_id || '')
     const paymentId = String(input.razorpay_payment_id || '')
-    const signature = String(input.razorpay_signature || '')
-    if (!orderId || !paymentId || !signature) {
-      return json({ error: 'Missing payment verification parameters' }, 400)
-    }
-    const expected = createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '')
-      .update(`${orderId}|${paymentId}`)
-      .digest('hex')
-    if (
-      signature.length !== expected.length ||
-      !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
-    ) {
+    if (!paymentId || !signatureMatches(gateway.secret, `${orderId}|${paymentId}`, input.razorpay_signature)) {
       return json({ error: 'Invalid payment signature' }, 401)
     }
-    const result = await fulfillPaidOrder(orderId, paymentId)
-    return json({ ok: true, ...result })
+    return paymentResult(paymentId)
   }
 
   if (url.pathname === '/orders/checkout-session' && request.method === 'GET') {
     const orderId = url.searchParams.get('orderId') || ''
     const token = url.searchParams.get('token') || ''
-    const expected = sign(`checkout.${orderId}`)
-    if (!orderId || !token || token.length !== expected.length || !timingSafeEqual(Buffer.from(token), Buffer.from(expected))) {
+    if (!orderId || !signatureMatches(process.env.ADMIN_TOKEN_SECRET || '', `checkout.${orderId}`, token)) {
       return json({ error: 'Invalid checkout session' }, 401)
     }
     const rows = await sql`
-      select o.status,o.razorpay_order_id,o.amount_paise,o.quantity,o.ticket_snapshot,o.event_snapshot
+      select o.status,(o.hold_until<=now()) as expired,o.razorpay_order_id,o.amount_paise,o.quantity,o.ticket_snapshot,o.event_snapshot
       from orders o where o.razorpay_order_id=${orderId} limit 1`
     if (!rows[0]) return json({ error: 'Checkout session not found' }, 404)
-    if (rows[0].status === 'paid') return json({ status: 'paid', orderId })
+    if (['paid', 'test_paid'].includes(rows[0].status)) return json({ status: 'paid', orderId })
+    const gateway = await orderGateway(orderId)
+    if (rows[0].status !== 'created' || rows[0].expired)
+      return json({ error: 'Checkout closed. Return to the ticket page to start again.' }, 409)
+    if (!gateway || gateway.provider !== 'razorpay') return json({ error: 'Checkout unavailable' }, 409)
     return json({
       status: rows[0].status,
       orderId,
-      keyId: process.env.RAZORPAY_KEY_ID,
+      keyId: gateway.id,
+      mode: gateway.mode,
       amount: Number(rows[0].amount_paise),
       currency: 'INR',
       quantity: Number(rows[0].quantity),
       ticketName: rows[0].ticket_snapshot?.name || 'New Year Inferno ticket',
       eventTitle: rows[0].event_snapshot?.title || 'NEW YEAR INFERNO',
       eventDate: rows[0].event_snapshot?.date || '31 December 2026',
-      venue: rows[0].event_snapshot?.venue || 'The Mirror Room, Bengaluru',
+      venue: rows[0].event_snapshot?.venue || 'Banashankari Layout, Davangere',
     })
   }
 
-  if (url.pathname === '/webhooks/razorpay' && request.method === 'POST') {
+  if (['/webhooks/razorpay', '/webhooks/cashfree'].includes(url.pathname) && request.method === 'POST') {
+    const cashfree = url.pathname.endsWith('/cashfree')
     const raw = await request.text()
-    const signature = request.headers.get('x-razorpay-signature') || ''
-    const expected = createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET || '').update(raw).digest('hex')
-    if (
-      !signature ||
-      signature.length !== expected.length ||
-      !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
-    ) {
-      return json({ error: 'Invalid signature' }, 401)
-    }
-    const event = JSON.parse(raw)
-    if (!['payment.captured', 'order.paid'].includes(event.event)) return json({ ok: true, ignored: true })
-    const payment = event.payload.payment?.entity
-    const paidOrder = event.payload.order?.entity
-    const razorpayOrderId = payment?.order_id || paidOrder?.id
-    const paymentId = payment?.id || null
-    if (!razorpayOrderId) return json({ ok: true, ignored: true })
-
-    const result = await fulfillPaidOrder(razorpayOrderId, paymentId)
-    return json({ ok: true, ...result })
-  }
-
-  if (url.pathname === '/webhooks/cashfree' && request.method === 'POST') {
-    const raw = await request.text()
-    const signature = request.headers.get('x-webhook-signature') || ''
-    const timestamp = request.headers.get('x-webhook-timestamp') || ''
-    const expected = createHmac('sha256', process.env.CASHFREE_SECRET_KEY || '')
-      .update(`${timestamp}${raw}`)
-      .digest('base64')
-    if (!signature || signature.length !== expected.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
-      return json({ error: 'Invalid Cashfree signature' }, 401)
-    }
-    const event = JSON.parse(raw)
-    const orderId = event.data?.order?.order_id || event.data?.order_id || ''
-    const paymentId = event.data?.payment?.cf_payment_id || event.data?.cf_payment_id || null
-    const paymentStatus = event.data?.payment?.payment_status || event.data?.payment_status || ''
-    if (!orderId || paymentStatus !== 'SUCCESS') return json({ ok: true, ignored: true })
-    const result = await fulfillPaidOrder(orderId, paymentId ? String(paymentId) : null)
-    return json({ ok: true, ...result })
+    let event
+    try { event = JSON.parse(raw) } catch { return json({ error: 'Invalid notification' }, 400) }
+    const payment = cashfree ? event?.data?.payment : event?.payload?.payment?.entity
+    const order = cashfree ? event?.data?.order : event?.payload?.order?.entity
+    const orderId = cashfree ? order?.order_id || event?.data?.order_id : payment?.order_id || order?.id
+    if (typeof orderId !== 'string' || !orderId) return json({ ok: true, ignored: true })
+    const gateway = await orderGateway(orderId)
+    const timestamp = request.headers.get('x-webhook-timestamp')
+    if (!gateway || gateway.provider !== (cashfree ? 'cashfree' : 'razorpay') ||
+      (cashfree && !timestamp) || !signatureMatches(
+        gateway.webhook, cashfree ? timestamp + raw : raw,
+        request.headers.get(cashfree ? 'x-webhook-signature' : 'x-razorpay-signature'),
+        cashfree ? 'base64' : 'hex',
+      )) return json({ error: 'Invalid signature' }, 401)
+    const paid = cashfree
+      ? (payment?.payment_status || event.data?.payment_status) === 'SUCCESS'
+      : ['payment.captured', 'order.paid'].includes(event.event)
+    if (!paid) return json({ ok: true, ignored: true })
+    const amount = cashfree ? Math.round(Number(order?.order_amount) * 100) : Number(payment?.amount ?? order?.amount)
+    const currency = cashfree ? order?.order_currency : payment?.currency ?? order?.currency
+    if (amount !== gateway.amount || currency !== 'INR') return json({ error: 'Unexpected amount or currency' }, 400)
+    const paymentId = cashfree ? payment?.cf_payment_id || event.data?.cf_payment_id : payment?.id
+    const result = await completePayment(orderId, paymentId ? String(paymentId) : null, gateway)
+    return json(gateway.owner || gateway.legacyMobile ? { ok: true } : { ok: true, ...result })
   }
 
   if (url.pathname === '/orders/status' && request.method === 'GET') {
     const orderId = url.searchParams.get('orderId')
     if (!orderId) return json({ error: 'orderId is required' }, 400)
-    const rows = await sql`
-      select o.status,o.razorpay_order_id,t.ticket_number,t.qr_token
+    const readOrder = () => sql`
+      select o.status,o.quantity,o.ticket_snapshot,o.verified_email,o.verified_mobile,o.razorpay_order_id,t.ticket_number,t.qr_token
       from orders o
       left join tickets t on t.order_id=o.id
       where o.razorpay_order_id=${orderId}
-      order by t.created_at asc`
+      order by t.table_slot,t.created_at asc,t.ticket_number`
+    let rows = await readOrder()
     if (!rows[0]) return json({ error: 'Order not found' }, 404)
+    if (!(await ownsOrder(sql, request, rows[0].verified_email, rows[0].verified_mobile))) {
+      return json({ code: 'EMAIL_REQUIRED', error: 'Sign in to My Tickets with your verified email.' }, 401)
+    }
+    if (rows[0].status === 'paid' && rows.filter(t => t.ticket_number).length < expectedPasses(rows[0])) {
+      await fulfillPaidOrder(orderId,null)
+      rows = await readOrder()
+    }
     const tickets = rows
       .filter((r: any) => r.ticket_number && r.qr_token)
       .map((r: any) => ({
@@ -1397,12 +1012,14 @@ export default async function api(request: Request): Promise<Response> {
     })
   }
 
-  if (url.pathname === '/tickets/download' && request.method === 'GET') {
+  if ((walletFile || url.pathname === '/tickets/download') && request.method === 'GET') {
     const number = url.searchParams.get('ticketNumber')
     const orderIdParam = url.searchParams.get('orderId')
     const token = url.searchParams.get('token')
     const inline = url.searchParams.get('inline') === '1'
-    if (!token || (!number && !orderIdParam)) {
+    const owner = walletFile ? await customerEmail(sql, request) : null
+    if (walletFile && !owner) return json({ error: 'Please sign in again.' }, 401)
+    if (walletFile ? !number || orderIdParam : !token || (!number && !orderIdParam)) {
       return new Response('Missing ticket credentials', { status: 400 })
     }
 
@@ -1416,28 +1033,34 @@ export default async function api(request: Request): Promise<Response> {
         limit 1`
       if (!authMatch[0]) return new Response('Ticket bundle not found', { status: 404 })
       rows = await sql`
-        select t.ticket_number,t.qr_token,o.customer_name,o.email,o.mobile,o.city,o.amount_paise,o.quantity,o.event_snapshot,o.ticket_snapshot,tt.name as ticket_type,tt.badge,tt.benefits
+        select t.ticket_number,t.qr_token,t.table_slot,o.id as order_id,o.customer_name,o.email,o.mobile,o.city,o.event_snapshot,o.ticket_snapshot,tt.name as ticket_type,tt.badge,tt.benefits
         from tickets t
         join orders o on o.id=t.order_id
         join ticket_types tt on tt.id=o.ticket_type_id
         where o.id=${authMatch[0].id} and o.status='paid'
-        order by t.created_at asc`
+        order by t.table_slot,t.created_at asc`
     } else {
       rows = await sql`
-        select t.ticket_number,t.qr_token,o.customer_name,o.email,o.mobile,o.city,o.amount_paise,o.quantity,o.event_snapshot,o.ticket_snapshot,tt.name as ticket_type,tt.badge,tt.benefits
+        select t.ticket_number,t.qr_token,t.table_slot,o.id as order_id,o.customer_name,o.email,o.mobile,o.city,o.event_snapshot,o.ticket_snapshot,tt.name as ticket_type,tt.badge,tt.benefits
         from tickets t
         join orders o on o.id=t.order_id
         join ticket_types tt on tt.id=o.ticket_type_id
-        where t.ticket_number=${number} and t.qr_token=${token} and o.status='paid'
+        where t.ticket_number=${number} and o.status='paid' and
+          ((${walletFile} and o.verified_email=${owner} and o.payment_profile in ('cashfree:live','razorpay:live'))
+            or (not ${walletFile} and t.qr_token=${token}))
         limit 1`
     }
     if (!rows[0]) return new Response('Ticket not found', { status: 404 })
 
+    if (url.pathname === '/customer/qr') {
+      const svg = await QRCode.toString(rows[0].qr_token, { type: 'svg', margin: 4, width: 320 })
+      return new Response(svg, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'private, no-store',
+        'cross-origin-resource-policy': 'same-origin', 'content-security-policy': "default-src 'none'; sandbox" } })
+    }
+
     const renderList: TicketRenderData[] = rows.map(row => {
       const eventSnapshot = asRecord(row.event_snapshot) as TicketEventSnapshot
       const ticketSnapshot = asRecord(row.ticket_snapshot)
-      const quantity = Math.max(1, Number(row.quantity || 1))
-      const unitAmount = Number(ticketSnapshot.pricePaise || Math.round(Number(row.amount_paise) / quantity))
       return {
         number: row.ticket_number,
         qrToken: row.qr_token,
@@ -1446,11 +1069,11 @@ export default async function api(request: Request): Promise<Response> {
         mobile: row.mobile,
         city: row.city,
         type: String(ticketSnapshot.name || row.ticket_type),
+        tableLabel: tableLabel(row.order_id, row.table_slot),
         badge: String(ticketSnapshot.badge || row.badge || ''),
         benefits: Array.isArray(ticketSnapshot.benefits)
           ? ticketSnapshot.benefits
           : String(row.benefits || '').split(' · ').filter(Boolean),
-        amount: unitAmount,
         event: eventSnapshot,
       }
     })
@@ -1502,14 +1125,19 @@ export default async function api(request: Request): Promise<Response> {
       limit 1`
     if (!rows[0]) return json({ error: 'Ticket not found or unpaid' }, 404)
 
+    if (rows[0].table_slot) rows[0].ticket_type += ' · ' + tableLabel(rows[0].order_id, rows[0].table_slot)
     if (rows[0].checked_in) {
       return json({ ...rows[0], already_checked_in: true, checked_in: true })
     }
     const [updated] = await sql`
       update tickets
       set checked_in=true, checked_in_at=now()
-      where id=${rows[0].id}
+      where id=${rows[0].id} and not checked_in
       returning checked_in_at`
+    if (!updated) {
+      const [first] = await sql`select checked_in_at from tickets where id=${rows[0].id}`
+      return json({ ...rows[0], checked_in_at: first?.checked_in_at, already_checked_in: true, checked_in: true })
+    }
     return json({
       ...rows[0],
       already_checked_in: false,
@@ -1535,7 +1163,8 @@ export default async function api(request: Request): Promise<Response> {
     }
     if (!smtpTransport || !emailFrom()) return json({ error: 'Email service is not configured' }, 503)
     const name = String(input.name).trim().slice(0, 100)
-    const senderEmail = String(input.email || '').trim().slice(0, 200)
+    const senderEmail = normalizeEmail(input.email)
+    if (!senderEmail) return json({ error: 'Enter an email address for replies.' }, 400)
     const subject = String(input.subject || 'General').replace(/[\r\n]+/g, ' ').slice(0, 120)
     const message = String(input.message).trim().slice(0, 4000)
     const replyTo = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail) ? senderEmail : undefined
