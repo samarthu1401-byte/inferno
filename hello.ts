@@ -541,7 +541,7 @@ export default async function api(request: Request): Promise<Response> {
       select
         o.id, o.status,
         o.customer_name, o.email, o.mobile, o.city, o.gender, o.custom_fields,
-        o.amount_paise, o.created_at, o.paid_at,
+        o.amount_paise, o.quantity, o.created_at, o.paid_at,
         tt.name as ticket_type,
         t.ticket_number, t.qr_token, t.checked_in, t.checked_in_at, t.email_status
       from orders o
