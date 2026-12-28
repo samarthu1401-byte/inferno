@@ -922,7 +922,7 @@ export default async function api(request: Request): Promise<Response> {
       return json({ error: 'Invalid checkout session' }, 401)
     }
     const rows = await sql`
-      select o.status,(o.hold_until<=now()) as expired,o.razorpay_order_id,o.amount_paise,o.quantity,o.ticket_snapshot,o.event_snapshot
+      select o.status,(o.hold_until<=now()) as expired,o.razorpay_order_id,o.amount_paise,o.quantity,o.customer_name,o.email,o.mobile,o.ticket_snapshot,o.event_snapshot
       from orders o where o.razorpay_order_id=${orderId} limit 1`
     if (!rows[0]) return json({ error: 'Checkout session not found' }, 404)
     if (['paid', 'test_paid'].includes(rows[0].status)) return json({ status: 'paid', orderId })
@@ -938,6 +938,9 @@ export default async function api(request: Request): Promise<Response> {
       amount: Number(rows[0].amount_paise),
       currency: 'INR',
       quantity: Number(rows[0].quantity),
+      customerName: rows[0].customer_name,
+      email: rows[0].email,
+      mobile: rows[0].mobile,
       ticketName: rows[0].ticket_snapshot?.name || 'New Year Inferno ticket',
       eventTitle: rows[0].event_snapshot?.title || 'NEW YEAR INFERNO',
       eventDate: rows[0].event_snapshot?.date || '31 December 2026',
