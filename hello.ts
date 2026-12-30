@@ -49,8 +49,12 @@ async function ensureSchema() {
       `create table if not exists inferno_payment_settings (
         id integer primary key check (id = 1),
         profile text not null check (profile in ('razorpay:test','razorpay:live','cashfree:test','cashfree:live')),
+        processing_fee_enabled boolean not null default true,
+        processing_fee_rate numeric(6,4) not null default 2.36,
         revision integer not null default 1, changed_at timestamptz not null default now()
       )`,
+      `alter table inferno_payment_settings add column if not exists processing_fee_enabled boolean not null default true`,
+      `alter table inferno_payment_settings add column if not exists processing_fee_rate numeric(6,4) not null default 2.36`,
       `alter table orders add column if not exists payment_profile text`,
       `alter table orders add column if not exists custom_fields jsonb not null default '{}'::jsonb`,
       `alter table orders add column if not exists event_snapshot jsonb not null default '{}'::jsonb`,
@@ -287,9 +291,9 @@ async function sendEmail(
 }
 
 async function paymentSettings() {
-  const [row] = await sql`select profile, revision, changed_at from inferno_payment_settings where id = 1`
+  const [row] = await sql`select profile, revision, changed_at, processing_fee_enabled, processing_fee_rate from inferno_payment_settings where id = 1`
   if (!row || !isProfile(row.profile)) throw new Error('Payment configuration is unavailable')
-  return { profile: row.profile, revision: Number(row.revision), changedAt: row.changed_at }
+  return { profile: row.profile, revision: Number(row.revision), changedAt: row.changed_at, processingFeeEnabled: Boolean(row.processing_fee_enabled), processingFeeRate: Number(row.processing_fee_rate) }
 }
 
 async function orderGateway(orderId: string) {
@@ -492,12 +496,15 @@ export default async function api(request: Request): Promise<Response> {
       return json({ error: 'Confirm the selected gateway and mode.' }, 400)
     }
     if (paymentKeys(input.profile).issue) return json({ error: 'Gateway settings are incomplete.' }, 422)
+    const feeEnabled = input.processingFeeEnabled !== false
+    const feeRate = Number(input.processingFeeRate)
+    if (!Number.isFinite(feeRate) || feeRate < 0 || feeRate > 20) return json({ error: 'Processing fee must be between 0% and 20%.' }, 400)
     const [row] = await sql`update inferno_payment_settings
-      set profile=${input.profile}, revision=revision+1, changed_at=now()
+      set profile=${input.profile}, processing_fee_enabled=${feeEnabled}, processing_fee_rate=${feeRate}, revision=revision+1, changed_at=now()
       where id=1 and revision=${input.revision}
-      returning profile, revision, changed_at`
+      returning profile, revision, changed_at, processing_fee_enabled, processing_fee_rate`
     if (!row) return json({ error: 'Another admin changed checkout. Refresh and confirm the new selection.' }, 409)
-    return json({ profile: row.profile, revision: Number(row.revision), changedAt: row.changed_at, options })
+    return json({ profile: row.profile, revision: Number(row.revision), changedAt: row.changed_at, processingFeeEnabled: Boolean(row.processing_fee_enabled), processingFeeRate: Number(row.processing_fee_rate), options })
   }
 
   if (url.pathname === '/payments/status' && request.method === 'GET') {
@@ -766,7 +773,10 @@ export default async function api(request: Request): Promise<Response> {
     if (input.expectedPrice != null && input.expectedPrice !== unitPrice)
       return json({ error: 'The price changed. Refresh the ticket list before booking.' }, 409)
     const baseAmount = unitPrice * qty
-    const processingFee = Math.round(baseAmount * 0.0236)
+    const feeSettings = await paymentSettings()
+    const processingFee = feeSettings.processingFeeEnabled
+      ? Math.round(baseAmount * feeSettings.processingFeeRate / 100)
+      : 0
     const amount = baseAmount + processingFee
     if (!Number.isSafeInteger(amount) || amount <= 0) return json({ error: 'Invalid ticket amount' }, 503)
     const eventSnapshot = {
