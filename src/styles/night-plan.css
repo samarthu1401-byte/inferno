@@ -1,0 +1,82 @@
+/* Keep practical controls legible over the stage lighting. */
+.tonight,.event-now > .event-day-travel,.night-recap,.event-now footer {
+  position:relative;z-index:3;width:min(1080px,88vw);margin-inline:auto;
+  color:#f7eddd;font:400 16px/1.5 "Host Grotesk Variable",Arial,sans-serif;
+}
+
+.tonight h1,.pass-choice h2 {
+  color:#ffedcf;font:400 clamp(50px,6.6vw,94px)/1.12 "Playfair Display Variable",Georgia,serif;
+  letter-spacing:-.055em;margin:12px 0 28px;text-transform:none
+}
+.tonight h1 em,.pass-choice h2 em {color:#f5cc86}
+.night-kicker,.night-alert strong {letter-spacing:.16em;font-size:11px;color:#f3ce94;text-transform:uppercase;font-weight:600}
+
+.night-invite {display:inline-flex;align-items:center;flex-wrap:wrap;gap:7px;color:#ffdc99}
+.night-invite button,.night-link,.gallery-controls button {cursor:pointer;display:inline-flex;align-items:center;gap:9px;font:500 15px/1.3 "Host Grotesk Variable",Arial,sans-serif;color:#f4d39b;min-height:44px;text-decoration:underline;text-underline-offset:5px}
+.night-invite input{max-width:100%;border:1px solid currentColor;font-size:16px;color:inherit;background:#241408}
+.night-alert{display:flex;flex-direction:column;gap:4px;max-width:610px;margin:14px auto 22px;padding:12px 16px;background:#d7a96317;border-left:2px solid #e3bd81;color:#f9ebd5;text-align:left;overflow-wrap:anywhere;font-size:15px}
+.event-now {min-height:100dvh;background:radial-gradient(ellipse 80% 500px at top,#58300f80,transparent),radial-gradient(ellipse 60% 80% at right,#511d2d66,transparent),#100a08;color:#f9e5c7}
+.tonight {text-align:center;padding:clamp(24px,5vh,60px) 0 18px}
+.tonight h1 {font-size:clamp(44px,7.8vw,102px);text-wrap:balance}
+.night-symbol {width:clamp(120px,20vh,230px);height:auto;margin:0 auto 18px;display:block}
+.tonight nav,.event-now footer {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px;margin:22px auto}
+.tonight nav a,.return-notice button,.return-notice a {min-height:49px;padding:12px 21px;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid #dbb57280;border-radius:40px;font:600 15px/1.25 "Host Grotesk Variable",Arial,sans-serif;color:#ffe2ac;text-decoration:none;cursor:pointer}
+.tonight nav a:first-child,.return-notice button {color:#291806;background:linear-gradient(#ffe9b2,#ebbd6a)}
+.tonight>p:not(.night-kicker){font-size:16px;color:#dfd0bd;line-height:1.5;margin:6px auto;max-width:52ch}
+.event-now footer {margin:0 auto;gap:22px;padding:36px 0;font-size:14px}
+.event-now footer a {color:#ebd5b4}
+.event-now .midnight {position:relative;inset:auto;transform:none;margin:32px auto;width:min(100%,400px);opacity:1}
+.event-now .midnight__time{display:flex;justify-content:center;gap:24px}
+.event-now .midnight__time span,.event-now .midnight__time small {display:block}
+.night-recap {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:16px}
+.night-recap img {width:100%;aspect-ratio:1;object-fit:cover}
+.pass-choice {position:fixed;inset:0;margin:auto;max-height:90dvh;width:min(960px,94vw);background:#1b100b;color:#f9eacf;border:1px solid #edcb8d70;border-radius:18px;padding:clamp(18px,4vw,34px);overflow:auto}
+.pass-choice::backdrop {background:#090502d9}
+.pass-choice h2 {font-size:clamp(34px,5vw,50px);margin-bottom:20px}
+.choice-close {position:absolute;right:10px;top:8px;width:44px;height:44px;display:grid;place-items:center;cursor:pointer;color:#fff0d3}
+.choice-list {display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(216px,100%),1fr));margin-bottom:12px}
+.choice-list button {display:flex;flex-direction:column;gap:8px;padding:18px;border:1px solid #ad8554;background:#301d10;border-radius:12px;color:#fcf1de;cursor:pointer;text-align:left}
+.choice-list button:hover,.choice-list button:focus-visible {border-color:#ffd28b;background:#492a13}
+.choice-list button:disabled {opacity:.65;cursor:default}
+.choice-list span {font:500 28px/1.3 Georgia,serif;color:#ffda96}
+.choice-list strong {font-size:18px}.choice-list small {font-size:14px}
+.choice-list b {color:#f4ce8d;font-size:14px;margin-top:auto;padding-top:10px}
+.return-notice {display:flex;gap:14px;align-items:center;justify-content:center;flex-wrap:wrap;position:fixed;inset:auto 12px max(12px,env(safe-area-inset-bottom));margin:auto;width:fit-content;max-width:calc(100vw - 24px);z-index:12000;background:#25160e;border:1px solid #d1a9618c;padding:18px;border-radius:16px;color:#ffe1aa;box-shadow:0 8px 42px #080402c9;font:400 16px/1.4 "Host Grotesk Variable",Arial,sans-serif}
+.return-notice p {font-size:14px;margin:3px 0;color:#f4e9d2}
+.inf-modal-backdrop form.inf-checkout {max-height:calc(100dvh - 34px);overflow-y:auto;overscroll-behavior:contain;scroll-padding-top:72px;scroll-padding-bottom:88px;padding-top:0}
+.booking-bar {display:grid;grid-template-columns:minmax(0,1fr) auto 44px;align-items:center;gap:12px;background:#23150e;position:sticky;z-index:6;top:0;min-height:66px;padding:8px 16px;margin:0 -16px 18px;border-bottom:1px solid #edc48050;color:#fff1dc;font:500 15px/1.25 "Host Grotesk Variable",Arial,sans-serif}
+.booking-bar > :first-child {min-width:0;overflow-wrap:anywhere}
+.booking-bar strong {color:#ffda93;white-space:nowrap}
+.booking-bar .inf-price-breakdown {min-width:112px}
+.inf-modal-backdrop .booking-bar .inf-checkout__close {flex:none;position:static;transform:none;min-height:44px;min-width:44px;margin-left:auto}
+.booking-bar strong+.inf-checkout__close{margin-left:0!important}
+.inf-checkout .checkout-rules {font-size:13px;line-height:1.5;color:#e0ceba;margin:12px 0}
+.checkout-rules a {color:#ffdd97;text-decoration:underline}
+.inf-checkout .inf-btn-gold[type=submit]{white-space:normal}
+.inf-checkout .checkout-rules + .checkout-rules{margin-top:0}
+.checkout-rules a{white-space:nowrap}
+.night-invite button,.choice-close,.gallery-controls button,.night-recap button,.polaroid button.photo-select {
+  appearance:none;background:transparent;border:0;padding:0
+}
+.night-invite button:hover,.gallery-controls button:hover {color:#fff6e4}
+.choice-close{border:1px solid #f1ce8f52;background:#291d13;border-radius:100%}
+.tonight nav a:last-child:nth-child(2){grid-column:1/-1}
+.gallery-controls {display:flex;align-items:center;justify-content:center;gap:18px;color:#fff}
+.polaroid button.photo-select {cursor:zoom-in;width:100%;display:block}
+@media(max-width:720px){
+
+  .tonight nav {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .tonight nav a:first-child {grid-column:1/-1}
+  .tonight nav a,.return-notice a,.return-notice button{font-size:14px;padding:12px 9px}
+  .booking-bar {grid-template-columns:minmax(0,1fr) auto 44px;font-size:13px;margin-inline:-10px;padding:7px 9px;gap:7px}
+  .booking-bar .inf-price-breakdown {min-width:100px}
+  .return-notice {gap:8px;padding:14px;justify-content:space-between}
+
+}
+@media(prefers-reduced-motion:no-preference) {
+  .pass-choice[open],.night-recap img,.event-viewer img {animation:plan-enter .42s ease both}
+  @supports (animation-timeline:view()){
+    .night-recap img{animation:plan-enter linear both;animation-timeline:view();animation-range:entry 0% entry 90%}
+  }
+}
+@keyframes plan-enter{from{opacity:0;translate:0 13px}to{opacity:1;translate:0 0}}
