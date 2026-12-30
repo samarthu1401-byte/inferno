@@ -437,7 +437,7 @@ export function CheckoutModal({ option, checkout, formConfig, event: eventData, 
       <form className="inf-checkout" onSubmit={submit}>
         <div className="booking-bar">
           <span>{issuedPasses.length ? 'New Year Inferno' : option.name + ' × ' + quantity}</span>
-          {!issuedPasses.length && <div className="inf-price-breakdown" aria-live="polite"><small>Ticket {formatINR(totalAmount)}</small><small>Processing fee {formatINR(processingFeeAmount)}</small><strong>{formatINR(payableAmount)}</strong></div>}
+          {!issuedPasses.length && <div className="inf-price-breakdown" aria-live="polite"><small>Ticket {formatINR(totalAmount)}</small>{processingFeeAmount > 0 && <small>Processing fee {formatINR(processingFeeAmount)}</small>}<strong>{formatINR(payableAmount)}</strong></div>}
         <button type="button" className="inf-checkout__close" onClick={close} aria-label={cfg.closeLabel || 'Close checkout'}>
           ×
         </button>

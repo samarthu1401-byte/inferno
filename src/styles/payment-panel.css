@@ -1,0 +1,69 @@
+.pay-switch h2, .pay-current, .pay-option span, .pay-option small {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.pay-switch h2 svg, .pay-current strong, .pay-current a { color: #f1c277; }
+.pay-current a { text-decoration: underline; text-underline-offset: 4px; }
+.pay-current a.pay-open {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  color: #211301;
+  background: #f2cf91;
+  border-radius: 9px;
+  text-decoration: none;
+  font-weight: 650;
+}
+.pay-switch p { font-size: 14px; line-height: 1.55; color: #dfd0b7; }
+.pay-switch [role=alert] { color: #ffb59a; }
+.pay-fee-settings {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 12px 18px;
+  margin: 16px 0 20px;
+  padding: 16px 18px;
+  border: 1px solid #d4a55b55;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #24160d, #130c08);
+}
+.pay-fee-settings strong { color: #f2d9a1; font-size: 16px; }
+.pay-fee-settings label { display: inline-flex; align-items: center; gap: 8px; color: #dfd0b7; font-size: 13px; }
+.pay-fee-settings input[type=number] { width: 72px; padding: 9px 8px; border: 1px solid #d4a55b66; border-radius: 8px; background: #0e0805; color: #f7ebd1; }
+.pay-fee-settings input[type=checkbox] { accent-color: #d4a55b; width: 16px; height: 16px; }
+.pay-fee-settings button { padding: 9px 14px; color: #1b0e03; background: #f2c979; font-weight: 650; }
+.pay-switch button {
+  border: 1px solid #e3b66745;
+  background: #100906;
+  color: #f7ebd1;
+  min-height: 44px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.pay-switch button:disabled { cursor: default; }
+.pay-switch button:focus-visible { outline: 2px solid #ffde99; outline-offset: 3px; }
+.pay-switch .pay-refresh { width: 44px; display: grid; place-items: center; }
+.pay-options { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; }
+.pay-option { text-align: left; padding: 18px 15px; overflow-wrap: anywhere; }
+.pay-option span { justify-content: space-between; font-size: 17px; font-weight: 600; }
+.pay-option b { font-size: 11px; text-transform: uppercase; color: #d9b776; letter-spacing: .08em; }
+.pay-option small { font-size: 12px; color: #d1baa0; margin-top: 11px; }
+.pay-option[data-active=true] { background: #21301f; border-color: #769462; }
+.pay-option:disabled[data-active=false] { background: #221914; color: #c3b398; }
+.pay-option[aria-pressed=true], .pay-option:enabled:hover { border-color: #d4a55b; background: #392616; }
+.pay-confirm { margin-top: 20px; padding-top: 17px; border-top: 1px solid #d4a55b55; }
+.pay-confirm button { padding: 10px 16px; margin-right: 10px; margin-top: 6px; }
+.pay-confirm button:first-of-type { color: #1b0e03; background: #f2c979; font-weight: 600; }
+@media(max-width: 920px) {
+  .pay-fee-settings { grid-template-columns: 1fr 1fr; }
+  .pay-options { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .pay-option { padding: 13px 10px; }
+}
+@media(max-width: 480px) {
+  .pay-fee-settings { grid-template-columns: 1fr; align-items: start; }
+  .pay-options { grid-template-columns: minmax(0,1fr); }
+  .pay-switch .inf-panel-head h2 { font-size: 20px; }
+}
