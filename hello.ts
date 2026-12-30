@@ -508,9 +508,9 @@ export default async function api(request: Request): Promise<Response> {
   }
 
   if (url.pathname === '/payments/status' && request.method === 'GET') {
-    const { profile, revision } = await paymentSettings()
+    const { profile, revision, processingFeeEnabled, processingFeeRate } = await paymentSettings()
     const gateway = paymentKeys(profile)
-    return json({ profile, revision, ready: !gateway.issue })
+    return json({ profile, revision, ready: !gateway.issue, processingFeeEnabled, processingFeeRate })
   }
 
   if (url.pathname === '/admin/overview' && request.method === 'GET') {

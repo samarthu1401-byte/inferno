@@ -167,7 +167,10 @@ export function CheckoutModal({ option, checkout, formConfig, event: eventData, 
       : maxLimit
   const table = option.tierCode === 'vvip'
   const totalAmount = currentUnitPrice * quantity
-  const processingFeeAmount = serverProcessingFee ?? Math.round(totalAmount * 0.0236)
+  const configuredProcessingFee = gateway
+    ? gateway.processingFeeEnabled ? Math.round(totalAmount * gateway.processingFeeRate / 100) : 0
+    : 0
+  const processingFeeAmount = serverProcessingFee ?? configuredProcessingFee
   const payableAmount = totalAmount + processingFeeAmount
 
   const maxBirthYear = eventDate.year - Math.min(minAge, 18)
