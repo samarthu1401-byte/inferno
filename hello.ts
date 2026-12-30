@@ -546,7 +546,7 @@ export default async function api(request: Request): Promise<Response> {
       order by price_paise asc`
     const orders = await sql.query(`
       select
-        o.id, o.status,
+        o.id, o.status, o.payment_profile,
         o.customer_name, o.email, o.mobile, o.city, o.gender, o.custom_fields,
         o.amount_paise, o.quantity, o.created_at, o.paid_at,
         tt.name as ticket_type,

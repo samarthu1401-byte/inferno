@@ -8,6 +8,7 @@ import { API } from '../lib/api'
 type OrderRow = {
   id: string
   status: string
+  payment_profile?: string
   customer_name: string
   email: string
   mobile: string
@@ -60,7 +61,7 @@ function AdminConsole({ token, logout }: { token: string; userName: string; logo
   const [overview, setOverview] = useState<Overview | null>(null)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
-  const [orderFilter, setOrderFilter] = useState<'all' | 'paid' | 'created' | 'checked'>('paid')
+  const [orderFilter, setOrderFilter] = useState<'all' | 'paid' | 'paid-razorpay' | 'paid-cashfree' | 'created' | 'checked'>('paid')
 
   // Create staff form
   const [loginId, setLoginId] = useState('')
@@ -223,6 +224,8 @@ function AdminConsole({ token, logout }: { token: string; userName: string; logo
   const rows = overview?.orderView === view ? overview.orders : []
   const orders = rows.filter(o => {
     if (orderFilter === 'paid' && o.status !== 'paid') return false
+    if (orderFilter === 'paid-razorpay' && (o.status !== 'paid' || !o.payment_profile?.startsWith('razorpay:'))) return false
+    if (orderFilter === 'paid-cashfree' && (o.status !== 'paid' || !o.payment_profile?.startsWith('cashfree:'))) return false
     if (orderFilter === 'created' && o.status !== 'created') return false
     if (orderFilter === 'checked' && !o.checked_in) return false
     if (!search.trim()) return true
@@ -384,7 +387,7 @@ function AdminConsole({ token, logout }: { token: string; userName: string; logo
           )}
           <div className="inf-panel-head">
             <div className="inf-tabs" role="group" aria-label="Filter bookings">
-              {(['all', 'paid', 'created', 'checked'] as const).map(tab => historyView && tab === 'checked' ? null : (
+              {(['all', 'paid', 'paid-razorpay', 'paid-cashfree', 'created', 'checked'] as const).map(tab => historyView && tab === 'checked' ? null : (
                 <button
                   key={tab}
                   aria-pressed={orderFilter === tab}
@@ -392,7 +395,7 @@ function AdminConsole({ token, logout }: { token: string; userName: string; logo
                   className={`inf-tab${orderFilter === tab ? ' is-active' : ''}`}
                   onClick={() => setOrderFilter(tab)}
                 >
-                  {tab === 'all' ? 'All' : tab === 'paid' ? 'Paid' : tab === 'created' ? 'Pending' : 'Checked in'}
+                  {tab === 'all' ? 'All' : tab === 'paid' ? 'Paid' : tab === 'paid-razorpay' ? 'Paid · Razorpay' : tab === 'paid-cashfree' ? 'Paid · Cashfree' : tab === 'created' ? 'Pending' : 'Checked in'}
                 </button>
               ))}
             </div>
