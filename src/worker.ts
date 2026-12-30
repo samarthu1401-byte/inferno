@@ -1,3 +1,4 @@
+import { publicPage } from './pageMeta'
 const neonApi = 'https://br-floral-flower-bi7e5voh-api.compute.c-5.ap-southeast-1.aws.neon.tech'
 const deployedApiProxy = 'https://inferno.dhanushags01.workers.dev'
 const sanityQueryEndpoint = 'https://v8a53peq.api.sanity.io/v2025-01-01/data/query/production'
@@ -15,9 +16,35 @@ function forwardRequest(targetUrl: URL, incoming: Request): Request {
   return new Request(targetUrl.toString(), init)
 }
 
+// Only anonymous background polls share a short edge cache. Opening a form,
+// switching gateways and returning to a tab always read the authoritative status.
+async function pollGateway(origin: string): Promise<Response> {
+  const cache = await caches.open('inferno-payment-status-v1').catch(() => null)
+  const key = new Request(origin + '/api/payments/status?watch=1')
+  const cached = await cache?.match(key).catch(() => undefined)
+  const headers = { 'content-type': 'application/json', 'cache-control': 'no-store' }
+  if (cached) return new Response(cached.body, { headers })
+
+  const result = await fetch(neonApi + '/payments/status')
+  if (!result.ok) return new Response(null, { headers, status: 503 })
+  const { profile, revision, ready, processingFeeEnabled, processingFeeRate } = await result.json()
+  const data = JSON.stringify({ profile, revision, ready, processingFeeEnabled, processingFeeRate })
+  if (cache) {
+    await cache.put(key, new Response(data, {
+      headers: { ...headers, 'cache-control': 'public, max-age=2' },
+    })).catch(() => undefined)
+  }
+  return new Response(data, { headers })
+}
+
 export default {
   async fetch(request: Request, env: { ASSETS?: { fetch: (request: Request) => Promise<Response> } }): Promise<Response> {
     const incoming = new URL(request.url)
+
+    if (env?.ASSETS && request.method === 'GET' && incoming.pathname === '/api/payments/status' &&
+        incoming.searchParams.get('watch') === '1') {
+      return pollGateway(incoming.origin)
+    }
 
     if (incoming.pathname === '/api/sanity') {
       const target = new URL(sanityQueryEndpoint + incoming.search)
@@ -52,6 +79,7 @@ export default {
       return fetch(new Request(target, request))
     }
     if (!env?.ASSETS) return fetch(request)
-    return env.ASSETS.fetch(request)
+    const response = await env.ASSETS.fetch(request)
+    return request.method === 'GET' ? publicPage(response, incoming) : response
   },
 }
