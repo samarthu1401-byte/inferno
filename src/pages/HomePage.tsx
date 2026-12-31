@@ -1,53 +1,30 @@
+import { PassList } from '../components/PassList'
+import { PassChoice } from '../components/PassChoice'
+import { Announcement, Invite } from '../components/NightPlan'
+import { VenueCard } from '../components/VenueCard'
+import { eventCalendar } from '../lib/eventCalendar'
+import { eventVenue } from '../lib/eventVenue'
+import { NightLights } from '../components/NightLights'
+import { Fireworks } from '../components/Fireworks'
+import { MidnightCountdown } from '../components/MidnightCountdown'
 import { useEffect, useState } from 'react'
+import { EventCredits, EventViewer } from '../components/EventCredits'
+import { ArrowDown, CalendarPlus, Expand, Ticket } from 'lucide-react'
+import { EventGuide } from '../components/EventGuide'
+import { useCheckoutGateway } from '../lib/useGateway'
 import { CheckoutModal } from '../components/CheckoutModal'
 import { PaymentReturnOverlay } from '../components/PaymentReturnOverlay'
-import { SiteFooter, SiteNav } from '../components/SiteChrome'
-import { DEFAULT_TICKETS, formatINR, loadPublicEvents } from '../lib/api'
+import { PageCurtain, SiteFooter, SiteNav } from '../components/SiteChrome'
+import { hasInventory } from '../lib/api'
+import { useTicketCatalogue } from '../lib/useTicketCatalogue'
 import type { TicketOption } from '../lib/api'
 import { useModuleScript, useStylesheet } from '../lib/useStylesheet'
-import { loadSanityEvent, sanityImageUrl } from '../sanity'
-import type { SanityEvent } from '../sanity'
+import { sanityImageUrl } from '../sanity'
 
 declare global {
   interface Window {
     __INFERNO_EVENT__?: Record<string, unknown>
-    __INFERNO_DATA_READY__?: Promise<void>
   }
-}
-
-function preloadImg(src: string | null | undefined): Promise<void> {
-  if (!src || typeof Image === 'undefined') return Promise.resolve()
-  return new Promise(resolve => {
-    const img = new Image()
-    img.onload = () => resolve()
-    img.onerror = () => resolve()
-    img.src = src
-    if (typeof img.decode === 'function') {
-      img.decode().then(() => resolve(), () => resolve())
-    }
-  })
-}
-
-function ensureHeroDataPreload(): Promise<void> {
-  if (typeof window === 'undefined') return Promise.resolve()
-  if (window.__INFERNO_DATA_READY__) return window.__INFERNO_DATA_READY__
-
-  const work = Promise.all([
-    loadSanityEvent()
-      .then(ev => {
-        const poster = sanityImageUrl(ev?.posterImage, 1080) || ev?.posterUrl || '/edities/new-year-inferno-2026.webp?v=1796712672'
-        const logo = sanityImageUrl(ev?.siteSettings?.logo, 480) || ev?.siteSettings?.logoUrl || '/misc/new-year-inferno-logo.webp'
-        return Promise.all([preloadImg(poster), preloadImg(logo)])
-      })
-      .catch(() => preloadImg('/edities/new-year-inferno-2026.webp?v=1796712672')),
-    loadPublicEvents().catch(() => null),
-  ]).then(() => undefined)
-
-  window.__INFERNO_DATA_READY__ = Promise.race([
-    work,
-    new Promise<void>(resolve => setTimeout(resolve, 2500)),
-  ])
-  return window.__INFERNO_DATA_READY__
 }
 
 const DEFAULT_GALLERY = [
@@ -60,7 +37,7 @@ const DEFAULT_GALLERY = [
   { url: '/sfeer/sfeer-09.jpg?v=fef74fed', caption: 'The whole crew came.', alt: 'A large group of friends poses in front of the stage' },
   { url: '/sfeer/sfeer-10.jpg?v=e7655225', caption: 'A quick breath outside.', alt: 'Four guests stand arm in arm outside' },
   { url: '/sfeer/sfeer-11.jpg?v=780a703d', caption: 'In the sun, too.', alt: 'Guests in white at long tables outdoors' },
-  { url: '/sfeer/sfeer-15.jpg?v=ad8257fb', caption: 'Until next Friday?', alt: 'Guests together in a photo at NEW YEAR INFERNO' },
+  { url: '/sfeer/sfeer-15.jpg?v=ad8257fb', caption: 'Same time next year?', alt: 'Guests together in a photo at NEW YEAR INFERNO' },
 ]
 
 const DEFAULT_COLLECTIBLES = [
@@ -83,7 +60,7 @@ const DEFAULT_COLLECTIBLES = [
   {
     code: '03 / NEW YEAR INFERNO',
     title: 'Together.',
-    caption: 'A Friday at The Mirror Room.',
+    caption: 'A night in Davangere.',
     url: '/sfeer/sfeer-14-480.webp?v=d1bf5741',
     srcset: '/sfeer/sfeer-14-320.webp?v=c61ae500 320w, /sfeer/sfeer-14-480.webp?v=d1bf5741 480w',
     alt: 'A group of friends poses at NEW YEAR INFERNO',
@@ -92,71 +69,40 @@ const DEFAULT_COLLECTIBLES = [
 
 const LEGACY_TEMPLATE_PARTNER_RE = /extend-your-hair|zoetermeerse|francesca-kookt|mondverzorger|hardware-point|schildersbedrijf|de-groot|le-auto|zenzu/i
 
-const DEFAULT_PARTNERS: Array<{ name: string; logoUrl: string; invertOnDark: boolean; keepTones: boolean }> = []
+const DEFAULT_PARTNERS: Array<{ name: string; url?: string; logoUrl: string; invertOnDark: boolean; keepTones: boolean }> = []
 
 export function HomePage() {
-  useEffect(() => {
-    ensureHeroDataPreload()
-  }, [])
-  useStylesheet('/assets/main-DpVtrRou.css')
-  useModuleScript('/assets/main-ASYncNpP.js?v=1796712672')
+  const catalogue = useTicketCatalogue()
+  return <FestivalHome catalogueData={catalogue} />
+}
 
-  const [content, setContent] = useState<SanityEvent | null>(null)
-  const [liveTickets, setLiveTickets] = useState<TicketOption[] | null>(null)
+function FestivalHome({catalogueData}:{catalogueData:ReturnType<typeof useTicketCatalogue>}) {
+  useStylesheet('/assets/main-DpVtrRou.css')
+  useModuleScript('/assets/main-ASYncNpP.js?v=venue-1')
+
+  const { content, ticketList, state: catalogue, retry } = catalogueData
+  const [photoIndex,setPhotoIndex] = useState<number|null>(null)
+  const [posterOpen, setPosterOpen] = useState(false)
+  const checkout = useCheckoutGateway()
+  const [choosing,setChoosing] = useState(false)
   const [selectedTicket, setSelectedTicket] = useState<TicketOption | null>(null)
 
   useEffect(() => {
     window.__INFERNO_EVENT__ = {
-      title: 'NEW YEAR INFERNO – New Year’s Eve 2026',
-      shortTitle: 'Inferno',
-      posterCaption: 'Live piano · sing-alongs',
-      date: '2026-12-31T19:00:00+05:30',
-      endDate: '2027-01-01T01:00:00+05:30',
-      location: 'The Mirror Room, Bengaluru',
-      address: 'Indiranagar, Bengaluru 560038',
-      age: '25+',
+      title: content?.title || 'NEW YEAR INFERNO – New Year’s Eve 2026',
+      shortTitle: content?.shortTitle || 'Inferno',
+      posterCaption: content?.bentoMood || 'Live DJs · Fire dance',
+      date: content?.date || '2026-12-31T19:00:00+05:30',
+      endDate: content?.endDate || '2027-01-01T01:00:00+05:30',
+      location: eventVenue(content).fullAddress,
+      description: content?.tagline,
+      age: content?.ageRestriction || '18+',
     }
-
-    loadSanityEvent()
-      .then(sanityData => {
-        if (!sanityData) return
-        setContent(sanityData)
-        window.__INFERNO_EVENT__ = {
-          title: sanityData.title || 'NEW YEAR INFERNO – New Year’s Eve 2026',
-          shortTitle: sanityData.shortTitle || 'Inferno',
-          posterCaption: sanityData.bentoMood || 'Live piano · sing-alongs',
-          date: sanityData.date || '2026-12-31T19:00:00+05:30',
-          endDate: sanityData.endDate || '2027-01-01T01:00:00+05:30',
-          location: `${sanityData.venue || 'The Mirror Room'}, ${sanityData.city || 'Bengaluru'}`,
-          address: sanityData.address || 'Indiranagar, Bengaluru 560038',
-          age: sanityData.ageRestriction || '25+',
-        }
-      })
-      .catch(() => undefined)
-
-    loadPublicEvents()
-      .then(apiEvents => {
-        const firstEv = Array.isArray(apiEvents) ? (apiEvents[0] as { ticket_types?: any[] }) : null
-        if (firstEv?.ticket_types?.length) {
-          setLiveTickets(
-            firstEv.ticket_types
-              .filter((t: any) => t.active !== false)
-              .map((t: any) => ({
-                id: t.id,
-                sanityId: t.sanity_id,
-                name: t.name,
-                price: Math.round(Number(t.price_paise) / 100),
-                inventory: Number(t.inventory),
-                sold: Number(t.sold || 0),
-                note: t.benefits || undefined,
-              })),
-          )
-        }
-      })
-      .catch(() => undefined)
-  }, [])
+  }, [content])
 
   useEffect(() => {
+    // The desktop fact ribbons are hidden on phones. Skip their per-frame work there.
+    const desktop = window.matchMedia?.('(min-width:901px)')
     const stage = document.querySelector<HTMLElement>('.opening-stage')
     if (!stage) return
 
@@ -237,6 +183,7 @@ export function HomePage() {
     }
 
     const bump = (duration = 450) => {
+      if (!desktop?.matches || document.documentElement.classList.contains('reduced-motion')) return
       settleUntil = Math.max(settleUntil, performance.now() + duration)
       if (!raf) raf = requestAnimationFrame(step)
     }
@@ -272,17 +219,14 @@ export function HomePage() {
     return { lead: rawTitle, accent: '' }
   })()
 
+  const icsHref = eventCalendar(content)
   const brandTitle = content?.title || 'NEW YEAR INFERNO'
   const editionSubtitle = content?.editionSubtitle || 'New Year’s Eve 2026'
   const shortTitle = content?.shortTitle || 'Inferno'
-  const venue = content?.venue || 'The Mirror Room'
-  const neighborhood = content?.neighborhood || 'Indiranagar'
-  const city = content?.city || 'Bengaluru'
-  const ageRestriction = content?.ageRestriction || '25+'
+  const { venue, city, mapsUrl } = eventVenue(content)
+  const ageRestriction = content?.ageRestriction || '18+'
   const siteCopy = content?.siteSettings
   const timeLabel = content?.timeLabel || '7:00 PM onwards'
-  const mapsUrl = content?.mapsUrl || 'https://www.google.com/maps/search/?api=1&query=Indiranagar%2C+Bengaluru'
-  const locationImageUrl = sanityImageUrl(content?.locationImage, 1200) || content?.locationImageUrl
   const igHandle = content?.instagramHandle || content?.siteSettings?.instagramHandle || '@surya.groups'
   const igUrl = content?.instagramUrl || content?.siteSettings?.instagramUrl || 'https://www.instagram.com/surya.groups/'
   const djLightsOn = content?.djLightsEnabled !== false
@@ -291,7 +235,7 @@ export function HomePage() {
     content?.heroAccent || content?.heroWords?.[1] || 'Dance.',
     content?.heroFinalWord || content?.heroWords?.[2] || 'Enjoy.',
   ]
-  const posterUrl = sanityImageUrl(content?.posterImage, 1080) || content?.posterUrl || '/edities/new-year-inferno-2026.webp?v=1796712672'
+  const posterUrl = sanityImageUrl(content?.posterImage, 1080) || content?.posterUrl || 'https://cdn.sanity.io/images/v8a53peq/production/6c0884a8e806fc8ee1426f5bca73084cacbb4445-4500x5625.jpg?w=1080&auto=format'
   const discoBallImageUrl = content?.heroBallImageUrl || '/misc/discoball-render.webp?v=05f8c203'
   const discoBallImageSet = content?.heroBallImageUrl ? undefined : '/misc/discoball-render-400.webp?v=43ff4024 400w, /misc/discoball-render.webp?v=05f8c203 574w'
 
@@ -313,28 +257,10 @@ export function HomePage() {
   const agendaMonth = evDateObj.toLocaleDateString('en-IN', { month: 'long', timeZone: 'Asia/Kolkata' })
   const agendaYear = evDateObj.toLocaleDateString('en-IN', { year: 'numeric', timeZone: 'Asia/Kolkata' })
 
-  const ticketList: TicketOption[] = content?.ticketTypes?.length
-    ? content.ticketTypes.map(t => {
-    const matchedLive = liveTickets?.find(l => l.sanityId === t._id || l.name.toLowerCase() === t.name.toLowerCase())
-      return {
-        id: matchedLive?.id || t.tierCode || t.name,
-        sanityId: t._id,
-        tierCode: t.tierCode,
-        name: t.name,
-        badge: t.badge,
-        price: t.price,
-        benefits: t.benefits,
-        note: t.benefits?.join(' · ') || matchedLive?.note,
-        inventory: matchedLive?.inventory ?? t.inventory,
-        sold: matchedLive?.sold ?? 0,
-      }
-    })
-    : liveTickets || DEFAULT_TICKETS
-
   const gallery = content?.galleryItems?.length
     ? content.galleryItems.map(item => ({
       url: sanityImageUrl(item.image, 800) || item.url || '/sfeer/sfeer-07.jpg',
-      caption: item.caption,
+      caption: item.caption?.replace(/Until next Friday\?/i, 'Same time next year?'),
       alt: item.alt || item.caption,
     }))
     : DEFAULT_GALLERY
@@ -343,7 +269,7 @@ export function HomePage() {
     ? content.socialCollectibles.map((c, idx) => ({
       code: c.code || `0${idx + 1} / NEW YEAR INFERNO`,
       title: c.title,
-      caption: c.caption,
+      caption: c.caption?.replace(/A Friday at/i, 'A night at'),
       url: sanityImageUrl(c.image, 480) || c.url || DEFAULT_COLLECTIBLES[idx].url,
       srcset: undefined,
       alt: c.alt || c.title,
@@ -354,6 +280,7 @@ export function HomePage() {
     content?.partners?.length
       ? content.partners.map(p => ({
         name: p.name,
+        url: p.url,
         logoUrl: sanityImageUrl(p.logo, 600) || p.logoUrl || '',
         invertOnDark: Boolean(p.invertOnDark),
         keepTones: Boolean(p.keepTones),
@@ -361,35 +288,7 @@ export function HomePage() {
       : DEFAULT_PARTNERS
   ).filter(p => !LEGACY_TEMPLATE_PARTNER_RE.test(`${p.name} ${p.logoUrl}`))
 
-  const faqItems = content?.faqItems?.length
-    ? content.faqItems
-    : [
-      {
-        question: 'How do I get tickets?',
-        answer: 'Select a ticket tier above to complete secure Razorpay checkout. Your QR-coded PDF pass is generated immediately and emailed to you.',
-        linkLabel: 'To the next edition',
-        linkHref: '#tickets',
-      },
-      {
-        question: 'Are there VIP tickets?',
-        answer: 'Yes. VIP tickets cost ₹1,899 and general tickets cost ₹1,399.',
-        linkLabel: 'Ask about a VIP table',
-        linkHref: '/contact.html?onderwerp=vip',
-      },
-      {
-        question: 'Is there a dress code?',
-        answer: content?.dressCode || 'Come as you are — though a little shine is always welcome.',
-      },
-      {
-        question: `Why ${ageRestriction}?`,
-        answer: `Catch up, sing and dance with people your own age. ${brandTitle} is a night for everyone aged ${ageRestriction}.`,
-      },
-      {
-        question: 'Can I pay at the door?',
-        answer: 'That depends on the edition and availability. Check the announcement before you come.',
-      },
-    ]
-
+  const availableTicket = ticketList.find(hasInventory)
   const saleStatusLabel =
     content?.saleStatus === 'sold_out'
       ? content?.ticketSoldOutLabel || 'Sold out'
@@ -399,12 +298,14 @@ export function HomePage() {
           ? content?.ticketClosedLabel || 'Ticket sales closed'
           : content?.ticketEyebrow || 'Tickets'
   const saleIsOpen = !content?.saleStatus || content.saleStatus === 'open'
-  const unavailableTicketLabel = content?.saleStatus === 'coming_soon'
+  const unavailableTicketLabel = catalogue === 'loading' ? 'Checking tickets…'
+    : catalogue === 'error' ? 'Tickets unavailable'
+    : content?.saleStatus === 'coming_soon'
     ? content.ticketComingSoonLabel || 'Tickets coming soon'
     : content?.saleStatus === 'closed'
       ? content.ticketClosedLabel || 'Ticket sales closed'
       : content?.ticketSoldOutLabel || 'Sold out'
-  const heroStageFacts = content?.heroStageFacts?.length === 4
+  const heroStageFacts = content?.heroStageFacts?.length
     ? content.heroStageFacts
     : [
       { label: 'DOORS OPEN', value: timeLabel },
@@ -419,7 +320,7 @@ export function HomePage() {
       : [
         { word: heroWords[0], tagline: 'All eyes on you.', detail: undefined },
         { word: heroWords[1], tagline: 'Till the lights come on.', detail: undefined },
-        { word: heroWords[2], tagline: "Like it's your last Friday.", detail: undefined },
+        { word: heroWords[2], tagline: 'Until the new year.', detail: undefined },
       ]
   const archivePreviews =
     content?.archivePreviewCards?.length === 3
@@ -438,50 +339,36 @@ export function HomePage() {
   return (
     <>
       <PaymentReturnOverlay formConfig={content?.checkoutForm} />
-      <div className="preloader" role="status">
-        <div className="preloader__inner">
-          <span className="preloader__mark" aria-hidden="true">
-            {brandTitle}
-          </span>
-          <span className="preloader__count" aria-hidden="true">
-            <b data-preloader-count>0</b>
-            <i>%</i>
-          </span>
-          <span className="preloader__line" aria-hidden="true">
-            <i />
-          </span>
-          <span className="preloader__label">{content?.preloaderLabel || 'Setting up the night'}</span>
-        </div>
-      </div>
-
+      <PageCurtain opening label={content?.preloaderLabel} />
       <a className="skip-link" href="#avond">
         {siteCopy?.skipLinkLabel || 'Skip to content'}
       </a>
       <div className="ambience" aria-hidden="true" />
       <div className="hero-atmosphere" aria-hidden="true" />
+      <NightLights enabled={djLightsOn} />
+      <Fireworks />
       <h1 id="brand-title" className="brand-title">
-        <span>{brandTitle.replace(/ /g, '\u00A0')}</span>
+        <span>{brandTitle}</span>
       </h1>
       <div className="scene" aria-hidden="true" />
 
       <SiteNav activePage="home" event={content} />
+      {photoIndex!==null && gallery[photoIndex] && <EventViewer label={gallery[photoIndex].caption || 'Party gallery'}
+        close={()=>setPhotoIndex(null)} step={dir=>setPhotoIndex((photoIndex+dir+gallery.length)%gallery.length)}>
+        <img key={photoIndex} src={gallery[photoIndex].url} alt={gallery[photoIndex].alt || 'Party photo'}/>
+        <div className="gallery-controls"><button type="button" onClick={()=>setPhotoIndex((photoIndex+gallery.length-1)%gallery.length)}>← Previous</button>
+          {photoIndex+1} / {gallery.length}<button type="button" onClick={()=>setPhotoIndex((photoIndex+1)%gallery.length)}>Next →</button></div>
+      </EventViewer>}
+      {posterOpen && <EventViewer label={`${brandTitle} event poster`} close={() => setPosterOpen(false)}>
+        <img src={posterUrl} alt={`${brandTitle} · ${fullDateText} · ${venue}, ${city}`} />
+        <a className="button" href="#tickets" onClick={() => setPosterOpen(false)}>View tickets</a>
+      </EventViewer>}
 
-      <main>
+      <main id={content?.slug?.current ? 'event-' + content.slug.current : undefined}>
         <section className="opening" aria-labelledby="brand-title">
           <div className="opening-stage">
             <span className="opening-viewport" aria-hidden="true" />
             <div className="hero-grain" aria-hidden="true" />
-            {djLightsOn && (
-              <div className="dj-lights" aria-hidden="true">
-                <span className="glow g1" />
-                <span className="glow g2" />
-                <span className="glow g3" />
-                <span className="beam b1" />
-                <span className="beam b2" />
-                <span className="beam b3" />
-                <span className="beam b4" />
-              </div>
-            )}
 
             <div className="hero-content">
               <div className="hero-words" aria-label={heroWords.join(' ')}>
@@ -490,41 +377,29 @@ export function HomePage() {
                 <span className="hero-word word-enjoy">{heroWords[2]}</span>
               </div>
               <div className="hero-copy">
-                {content?.eyebrow && <p className="eyebrow hero-eyebrow">{content.eyebrow}</p>}
-                <p>
-                  {content?.heroCopy ? (
-                    (() => {
-                      let copy = content.heroCopy.trim().replace(/\bFIRST CHAT\b/gi, 'FIRST NIGHT')
-                      if (/\bALL OF LAST$/i.test(copy)) copy = `${copy} YEAR.`
-                      return copy
-                    })()
-                  ) : (
-                    <>
-                      ONE STAGE, ONE CROWD, ONE COUNTDOWN.
-                      <br />
-                      LET’S MAKE THE FIRST NIGHT OF THE NEW YEAR
-                      <br />
-                      LOUDER THAN ALL OF LAST YEAR.
-                    </>
-                  )}
-                </p>
+                <p className="eyebrow hero-eyebrow" data-event-city={city}>{fullDateText} <span aria-hidden="true">✦</span> {city}</p>
+                <p className="event-intro">{content?.heroCopy || 'One stage. One crowd. Count down to midnight in ' + city + '.'}</p>
                 <div className="hero-actions">
                   <a className="button" data-hero-ticket href="#tickets">
-                    {content?.heroCtaLabel || 'The next edition'}{' '}
+                    {content?.heroCtaLabel || 'View tickets'}
+                    <ArrowDown size={16} aria-hidden="true" />
                   </a>
                 </div>
               </div>
             </div>
 
-            <a className="hero-poster" href="#tickets" data-hero-poster>
+            <MidnightCountdown date={content?.date} />
+
+            <button className="hero-poster" type="button" data-hero-poster aria-haspopup="dialog"
+              aria-label={`View event poster for ${fullDateText}`} onClick={() => setPosterOpen(true)}>
               <span className="hero-poster__label">
-                <span className="hero-poster__kicker">{content?.heroPosterKicker || 'Next edition'}</span>
+                <span className="hero-poster__kicker">{content?.heroPosterKicker || timeLabel}</span>
                 <span className="hero-poster__date">{heroDateText}</span>
               </span>
               <span className="hero-poster__frame">
                 <img
-                  src={posterUrl}
-                  srcSet={!content?.posterImage && !content?.posterUrl ? '/edities/new-year-inferno-2026-200.webp?v=1796712672 200w, /edities/new-year-inferno-2026-320.webp?v=1796712672 320w, /edities/new-year-inferno-2026-640.webp?v=1796712672 640w, /edities/new-year-inferno-2026.webp?v=1796712672 1080w' : undefined}
+                  src={sanityImageUrl(content?.posterImage, 480) || posterUrl}
+
                   sizes="(max-width: 560px) 96px, (max-width: 900px) 108px, 196px"
                   alt={`${brandTitle} — ${editionSubtitle}`}
                   width={640}
@@ -532,10 +407,10 @@ export function HomePage() {
                   decoding="async"
                 />
                 <span className="hero-poster__caption" aria-hidden="true">
-                  {content?.posterCaption || 'See you Friday?'}
+                  <Expand size={12} aria-hidden="true" /> View poster
                 </span>
               </span>
-            </a>
+            </button>
 
             <div className="ball-labels" aria-hidden="true">
               <div className="stage-beat-layer stage-beat-layer--one">
@@ -563,8 +438,9 @@ export function HomePage() {
               <div className="ball-label ball-label--bottom">
                 <span className="ball-label__word-slot">{ballLabels[2].word || heroWords[2]}</span>
                 <span className="ball-label__tagline">
-                  {ballLabels[2].tagline || "Like it's your last Friday."}
-                  <small className="ball-tagline-detail">{ballLabels[2].detail || `${venue} · ${neighborhood}, ${city} · ${ageRestriction}`}</small>
+                  {ballLabels[2].tagline?.replace(/Like it's your last Friday\.?/i, 'Until the new year.') || 'Until the new year.'}
+                  <span className="ball-year">{Number(agendaYear) + 1}</span>
+                  <small className="ball-tagline-detail">{ballLabels[2].detail || `${venue} · ${city} · ${ageRestriction}`}</small>
                 </span>
               </div>
             </div>
@@ -572,7 +448,7 @@ export function HomePage() {
             <div className="stage-beat-layer stage-beat-layer--two" aria-hidden="true">
               <div className="stage-beat-top">
                 <span className="stage-beat-kicker">{content?.heroStageKicker || 'THE NIGHT · ONE STAGE · ONE CROWD'}</span>
-                <span className="stage-beat-sub">{venue} · {neighborhood}, {city}</span>
+                <span className="stage-beat-sub">{venue} · {city}</span>
               </div>
               <div className="stage-orbital-halo stage-orbital-halo--warm" />
               <div className="stage-beat-bottom-bar">
@@ -588,19 +464,20 @@ export function HomePage() {
             <button
               className="ball-control hero-ball"
               type="button"
-              aria-label={content?.heroBallAriaLabel || 'Make the mirror tiles move. Use the arrow keys or Enter.'}
+              aria-label="Launch fireworks and spin the mirror ball. Use the arrow keys or Enter."
             >
               <img
                 className="ball-fallback"
                 src={discoBallImageUrl}
                 srcSet={discoBallImageSet}
-                sizes="(max-width: 560px) 70vw, (max-width: 900px) 44vw, 50vw"
+                sizes="(max-width: 900px) 58vw, 31vw"
+                fetchPriority="high"
                 alt={content?.heroBallAlt || ''}
                 width={574}
                 height={574}
                 decoding="async"
               />
-              <span className="ball-hint">{content?.heroBallHint || 'Touch the night.'}</span>
+              <span className="ball-hint">{content?.heroBallHint || 'Launch fireworks ✦'}</span>
             </button>
 
             <div className="story-copy" aria-hidden="true" />
@@ -651,49 +528,39 @@ export function HomePage() {
                 {fullDateText}&nbsp;· {timeLabel}&nbsp;· {venue}, {city}&nbsp;· {ageRestriction}
               </p>
 
-              <div className="shop__list" data-shop-list>
-                {ticketList.map((ticket, i) => {
-                  const soldOut =
-                    !saleIsOpen ||
-                    (typeof ticket.inventory === 'number' &&
-                      typeof ticket.sold === 'number' &&
-                      ticket.sold >= ticket.inventory)
-                  return (
-                    <button
-                      type="button"
-                      className="shop__row"
-                      key={ticket.id || ticket.name || i}
-                      disabled={soldOut}
-                      onClick={() => setSelectedTicket(ticket)}
-                    >
-                      <span className="shop__info">
-                        <span className="shop__name">{ticket.name}</span>
-                        {ticket.note && <span className="shop__benefits">{ticket.note}</span>}
-                      </span>
-                      <span className="shop__row-right">
-                      <span className="shop__price">{soldOut ? (!saleIsOpen ? unavailableTicketLabel : content?.ticketSoldOutLabel || 'Sold out') : formatINR(ticket.price)}</span>
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
+              <Announcement event={content}/>
+              <PassList tickets={ticketList} state={catalogue} retry={retry} choose={setSelectedTicket}
+                open={saleIsOpen} enabled={checkout.checkoutAllowed} age={ageRestriction}
+                closedLabel={unavailableTicketLabel} soldLabel={content?.ticketSoldOutLabel || 'Sold out'} />
 
               <button
                 type="button"
                 className="shop__cta"
-                disabled={!saleIsOpen}
-                onClick={() => setSelectedTicket(ticketList[0] || DEFAULT_TICKETS[0])}
+                disabled={!saleIsOpen || !availableTicket || !checkout.checkoutAllowed}
+                onClick={() => ticketList.length === 1 && availableTicket ? setSelectedTicket(availableTicket) : setChoosing(true)}
               >
-                {saleIsOpen ? content?.ticketOrderCtaLabel || 'Order your tickets' : unavailableTicketLabel}{' '}
+                {!saleIsOpen || !availableTicket ? unavailableTicketLabel
+                  : !checkout.checkoutAllowed ? checkout.buttonLabel
+                  : ticketList.length > 1 ? 'Choose your pass' : content?.ticketOrderCtaLabel || 'Order your tickets'}{' '}
               </button>
+              {saleIsOpen && availableTicket && (
+                <p className="shop__fineprint inf-shop-gateway" role="status">
+                  {checkout.notice}
+                </p>
+              )}
               <p className="shop__fineprint" data-shop-note>
-                {content?.ticketFineprint || 'Tap a ticket tier above to book securely via Razorpay.'}
+                {checkout.checkoutAllowed || !saleIsOpen
+                  ? content?.ticketFineprint || 'Choose an available ticket to continue to checkout.'
+                  : null}
               </p>
-              <p className="shop__remind">
-                <a className="text-link" data-calendar-link hidden>
+              <div className="shop__remind ticket-tools">
+                <Invite event={content}/>
+                <a href="/my-tickets"><Ticket size={17} aria-hidden="true" />My Tickets</a>
+                <a href={icsHref} download="new-year-inferno.ics">
+                  <CalendarPlus size={17} aria-hidden="true" />
                   {content?.calendarLabel || 'Add to calendar'}
                 </a>
-              </p>
+              </div>
               <a className="text-link ticketshop__archive" href="/edities.html">
                 {content?.ticketArchiveLinkLabel || 'Look back at previous editions'}{' '}
               </a>
@@ -709,7 +576,7 @@ export function HomePage() {
               </div>
             </header>
 
-            <div className="bento">
+            <div className="bento" data-event-start={evDateObj.toISOString()}>
               <a className="card edition-card" href="#tickets" data-bento-tilt>
                 <span className="edition-cartridge">
                   <svg className="cartridge-shell" viewBox="0 0 210 230" fill="none" aria-hidden="true" focusable="false">
@@ -749,13 +616,13 @@ export function HomePage() {
                       data-edition-poster
                       src={posterUrl}
                       alt={`Poster ${brandTitle}`}
-                      loading="eager"
+                      loading="lazy"
                       width={1080}
                       height={1350}
                       decoding="async"
                     />
                     <span className="cartridge-label-side" aria-hidden="true">
-                      {content?.cartridgeBottomLabel || 'FRIDAY NIGHT EDITION'}
+                      {content?.cartridgeBottomLabel?.replace(/FRIDAY NIGHT/i, 'NEW YEAR’S EVE') || 'NEW YEAR’S EVE EDITION'}
                     </span>
                   </span>
                 </span>
@@ -805,6 +672,9 @@ export function HomePage() {
                     <span className="agenda-ticket-glare" aria-hidden="true" />
                     <span className="agenda-ticket-main">
                       <span className="agenda-ticket-presenter">{brandTitle} PRESENTS</span>
+                      <span className="ticket-insignia" aria-hidden="true">
+                        <span className="ticket-insignia__mark" />
+                      </span>
                       <strong className="agenda-ticket-title" data-bento-title>
                         {shortTitle}
                       </strong>
@@ -829,7 +699,7 @@ export function HomePage() {
                 </div>
                 <div className="agenda-ticket-footer">
                   <span id="agenda-ticket-status" data-bento-ticket-status>
-                    {content?.ticketsOnSaleLabel || 'Tickets on sale'}
+                    {saleIsOpen && availableTicket ? content?.ticketsOnSaleLabel || 'Tickets on sale' : unavailableTicketLabel}
                   </span>
                 </div>
               </div>
@@ -879,7 +749,7 @@ export function HomePage() {
                   <img src={content?.instagramAvatarUrl || '/bento/surya-groups-avatar.webp'} alt={content?.instagramAvatarAlt || ''} loading="lazy" width={112} height={112} />
                   <div>
                     <h3>{igHandle}</h3>
-                    <p>{content?.instagramTagline || 'In between Fridays, too.'}</p>
+                    <p>{content?.instagramTagline?.replace(/In between Fridays, too\.?/i, 'Behind the scenes.') || 'Behind the scenes.'}</p>
                     <p className="instagram-stats" data-ig-stats />
                   </div>
                 </a>
@@ -932,53 +802,12 @@ export function HomePage() {
                 </span>
               </div>
 
-              <div className="card location-card">
-                <div className="location-copy">
-                  <h3>{venue}</h3>
-                  <p>
-                    {neighborhood}
-                    <br />
-                    {city}
-                  </p>
-                  <a className="text-link" href={mapsUrl} target="_blank" rel="noopener">
-                    {siteCopy?.mapDirectionsLabel || 'Get directions'}{' '}
-                  </a>
-                </div>
-                <div className="location-map">
-                  {locationImageUrl && (
-                    <img
-                      src={locationImageUrl}
-                      alt={content?.locationImageAlt || `${venue} in ${city}`}
-                      loading="lazy"
-                      decoding="async"
-                      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.58 }}
-                    />
-                  )}
-                  <div className="location-tiles" aria-hidden="true" />
-                  <a
-                    className="location-marker"
-                    href={mapsUrl}
-                    target="_blank"
-                    rel="noopener"
-                    aria-label={`Get directions to ${venue}, ${neighborhood}`}
-                  >
-                    <span className="map-label">
-                      {venue} <span>{content?.mapCaption || 'This is where Friday happens.'}</span>
-                    </span>
-                    <span className="map-pin" aria-hidden="true">
-                      ✦
-                    </span>
-                  </a>
-                  <a className="map-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">
-                    © OpenStreetMap contributors
-                  </a>
-                </div>
-              </div>
+              <VenueCard event={content} />
 
               <div className="card countdown-card">
                 <div className="bento-clock" aria-hidden="true" />
-                <p data-countdown>{content?.countdownDefaultText || 'A date to look forward to.'}</p>
-                <a className="text-link calendar-link" data-calendar-link hidden>
+                <p data-countdown>{content?.countdownDefaultText || 'Save the date.'}</p>
+                <a className="text-link calendar-link" href={icsHref} download="new-year-inferno.ics">
                   {content?.calendarLabel || 'Add to calendar'}{' '}
                 </a>
               </div>
@@ -1012,15 +841,9 @@ export function HomePage() {
                 height={1254}
               />
             </button>
-            <span className="hand-hint" aria-hidden="true">
-              {content?.handHint || (
-                <>
-                  Scroll to squeeze.
-                  <br />
-                  Or hold the ball.
-                </>
-              )}
-            </span>
+            {/* The scene replaces this hint between gestures. A single text child lets
+                late CMS data update it without reconciling detached line breaks. */}
+            <span className="hand-hint" aria-hidden="true">{content?.handHint || 'Scroll to squeeze. Or hold the ball.'}</span>
           </div>
         </section>
 
@@ -1090,9 +913,9 @@ export function HomePage() {
               >
                 {gallery.map((photo, idx) => (
                   <figure className="polaroid" key={idx}>
-                    <div className="photo-select">
+                    <button type="button" className="photo-select" aria-label={'View photo '+(idx+1)} onClick={()=>setPhotoIndex(idx)}>
                       <img src={photo.url} alt={photo.alt} loading="lazy" width={640} height={548} decoding="async" />
-                    </div>
+                    </button>
                     <figcaption>{photo.caption}</figcaption>
                   </figure>
                 ))}
@@ -1100,7 +923,7 @@ export function HomePage() {
             </div>
             <p className="gallery-note">
               <span className="wall-scroll-hint">{content?.galleryScrollHint || 'Scroll through the night'} · </span>
-              {content?.memoriesNote || 'The faces. The Friday. The feeling that stays.'}
+              {content?.memoriesNote?.replace(/The Friday/i, 'The music') || 'The faces. The music. The feeling that stays.'}
             </p>
           </div>
         </section>
@@ -1118,7 +941,7 @@ export function HomePage() {
           </div>
         </section>
 
-        <section className="finale mirror-chapter" id="tot-vrijdag" aria-label="See you Friday">
+        <section className="finale mirror-chapter" id="tot-vrijdag" aria-label="Midnight countdown">
           <div className="mirror-run">
             <div className="finale-stage">
               <div className="finale-topline">
@@ -1126,9 +949,9 @@ export function HomePage() {
                   {content?.finaleEyebrow || `${city} · Since ${content?.sinceYear || '2025'}`}
                 </span>
               </div>
-              <a className="footer-statement" href="#tickets" aria-label="See you Friday? View the next edition">
+              <a className="footer-statement" href="#tickets" aria-label="View tickets for the countdown">
                 <span>{content?.finaleLine1 || 'See you'}</span>
-                <em>{content?.finaleLine2 || 'Friday?'}</em>
+                <em>{content?.finaleLine2?.replace(/Friday/i, 'at midnight') || 'at midnight?'}</em>
                 <span className="finale-cta" data-finale-cta>
                   {content?.finaleCtaLabel || 'The next edition'}{' '}
                 </span>
@@ -1137,116 +960,27 @@ export function HomePage() {
           </div>
         </section>
 
-        <section className="stage-morning" id="info" aria-labelledby="info-title">
-          <header className="morning-head section-width">
-            <h2 id="info-title">
-              {content?.practicalHeading || 'Good to'} <em>{content?.practicalAccent || 'know.'}</em>
-            </h2>
-          </header>
+        <EventGuide
+          event={content}
+          day={agendaWeekday}
+          date={fullDateText}
+          time={timeLabel}
+          age={ageRestriction}
+          venue={venue}
+          city={city}
+          mapsUrl={mapsUrl}
+        />
 
-          <div className="practical section-width">
-            <div>
-              <dl>
-                <div>
-                  <dt>{content?.practicalHomeLabel || 'Our home base'}</dt>
-                  <dd>
-                    {content?.practicalHomeValue || `${venue}, ${city}`}
-                  </dd>
-                </div>
-                {content?.address && (
-                  <div>
-                    <dt>{content?.practicalAddressLabel || 'Address'}</dt>
-                    <dd>{content.address}</dd>
-                  </div>
-                )}
-                {content?.timeLabel && (
-                  <div>
-                    <dt>{content?.practicalTimeLabel || 'Doors / time'}</dt>
-                    <dd>{content.timeLabel}</dd>
-                  </div>
-                )}
-                {content?.dressCode && (
-                  <div>
-                    <dt>{content?.practicalDressCodeLabel || 'Dress code'}</dt>
-                    <dd>{content.dressCode}</dd>
-                  </div>
-                )}
-                <div>
-                  <dt>{content?.practicalNightLabel || 'The night'}</dt>
-                  <dd>
-                    {content?.practicalNightValue || `On Fridays · ${ageRestriction}`}
-                  </dd>
-                </div>
-                {content?.infoRows?.map((row, idx) => (
-                  <div key={idx}>
-                    <dt>{row.label}</dt>
-                    <dd>{row.value}</dd>
-                  </div>
-                ))}
-              </dl>
-              <p className="practical-note">
-                {content?.practicalNote || 'Venue and times can vary per edition. You’ll find them in the announcement.'}
-              </p>
-            </div>
-
-            <div className="faq-list">
-              <h3 className="faq-title">{content?.faqHeading || 'Frequently asked questions'}</h3>
-              {faqItems.map((item, idx) => (
-                <details key={idx}>
-                  <summary>{item.question}</summary>
-                  <p>{item.answer}</p>
-                  {item.linkLabel && item.linkHref && (
-                    <a className="text-link" href={item.linkHref}>
-                      {item.linkLabel}{' '}
-                    </a>
-                  )}
-                </details>
-              ))}
-              <p className="faq-more">
-              {siteCopy?.faqMoreQuestion || 'Can’t find your question?'}{' '}
-                <a className="text-link" href="/contact.html">
-                {siteCopy?.faqMoreCta || 'Send us a message'}
-                </a>
-              </p>
-            </div>
-          </div>
-
-          <div className="partners section-width" id="partners" role="group" aria-label={`Partners of ${brandTitle}`}>
-            <div className="partners-head">
-              <a className="text-link" href="/contact.html?onderwerp=partner">
-                {content?.partnerCtaLabel || 'Want to become a partner?'}{' '}
-              </a>
-            </div>
-            {partners.length > 0 ? (
-              <div className="partner-grid">
-                {partners.map((partner, idx) =>
-                  partner.logoUrl ? (
-                    <img
-                      key={idx}
-                      className={partner.invertOnDark ? 'invert-logo' : partner.keepTones ? 'keeps-tones' : undefined}
-                      src={partner.logoUrl}
-                      alt={partner.name}
-                      loading="lazy"
-                      decoding="async"
-                    />
-                  ) : null,
-                )}
-              </div>
-            ) : (
-              <div className="partners-open">
-                <span>Presented by {content?.siteSettings?.organizerName || 'Surya Groups'}</span>
-                <span>{city} Edition · Partnerships Open</span>
-              </div>
-            )}
-          </div>
-        </section>
+        <EventCredits cta={content?.partnerCtaLabel} extra={partners} />
       </main>
 
       <SiteFooter isHome event={content} />
 
+      {choosing && <PassChoice tickets={ticketList} active={!!saleIsOpen && checkout.checkoutAllowed} choose={setSelectedTicket} close={()=>setChoosing(false)} />}
       {selectedTicket && (
         <CheckoutModal
           option={selectedTicket}
+          checkout={checkout}
           formConfig={content?.checkoutForm}
           event={content}
           close={() => setSelectedTicket(null)}
