@@ -39,7 +39,8 @@ export function useGatewayWatch(onStatus: (status: Gateway | null) => void) {
           signal: request.signal, cache: 'no-store', credentials: 'omit',
         })
         if (!response.ok) throw new Error('Gateway status unavailable')
-        const data = await response.json()
+        const data = await response.json().catch(() => null)
+        if (!data || typeof data !== 'object') throw new Error('Gateway returned an invalid response')
         if (!Number.isSafeInteger(data?.revision) || typeof data.ready !== 'boolean' ||
             typeof data.processingFeeEnabled !== 'boolean' || !Number.isFinite(Number(data.processingFeeRate)) ||
             !/^(razorpay|cashfree):(live|test)$/.test(data.profile)) throw new Error('Invalid gateway status')

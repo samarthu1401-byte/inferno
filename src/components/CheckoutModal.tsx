@@ -307,7 +307,7 @@ export function CheckoutModal({ option, checkout, formConfig, event: eventData, 
             expectedPrice: Math.round(option.price * 100),
           }),
         })
-      const data = await response.json()
+      const data = await response.json().catch(() => ({ error: 'The payment service returned an invalid response. Please try again.' }))
       if (Number.isFinite(Number(data.processingFee))) setServerProcessingFee(Number(data.processingFee) / 100)
       if (data.code === 'EMAIL_REQUIRED') {
         void session.refresh()
