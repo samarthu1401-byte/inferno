@@ -29,6 +29,7 @@ type StaffRow = {
   display_name: string
   email: string
   active: boolean
+  can_view_guests: boolean
   created_at?: string
 }
 
@@ -179,6 +180,15 @@ function AdminConsole({ token, logout }: { token: string; userName: string; logo
         authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ id: staff.id, active: !staff.active }),
+    })
+    if (res.ok) loadOverview()
+  }
+
+  const toggleGuestAccess = async (staff: StaffRow) => {
+    const res = await fetch(`${API}/admin/staff/guest-access`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ id: staff.id, canViewGuests: !staff.can_view_guests }),
     })
     if (res.ok) loadOverview()
   }
@@ -525,6 +535,14 @@ function AdminConsole({ token, logout }: { token: string; userName: string; logo
                       onClick={() => toggleStaff(s)}
                     >
                       {s.active ? 'Disable' : 'Enable'}
+                    </button>
+                    <button
+                      type="button"
+                      className="inf-btn-outline"
+                      style={{ padding: '7px 12px', fontSize: 11.5 }}
+                      onClick={() => toggleGuestAccess(s)}
+                    >
+                      {s.can_view_guests ? 'Hide guest details' : 'Allow guest details'}
                     </button>
                     <button type="button" className="inf-btn-outline" style={{ padding: '7px 12px', fontSize: 12 }}
                       aria-label={`Delete staff account ${s.login_id}`}

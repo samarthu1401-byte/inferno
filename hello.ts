@@ -67,6 +67,7 @@ async function ensureSchema() {
       `alter table staff_users add column if not exists password_hash text`,
         `alter table staff_users add column if not exists failed_attempts integer not null default 0`,
         `alter table staff_users add column if not exists locked_until timestamptz`,
+        `alter table staff_users add column if not exists can_view_guests boolean not null default false`,
         `create table if not exists admin_credentials (id integer primary key default 1, login_id text unique not null, password_hash text not null, failed_attempts integer not null default 0, locked_until timestamptz)`,
       `alter table orders add column if not exists quantity integer not null default 1`,
       ...bookingSchema,
@@ -243,6 +244,15 @@ const authorized = async (request: Request, roles: string[]) => {
     return Boolean(rows[0]?.active)
   }
   return true
+}
+const staffCanViewGuests = async (request: Request) => {
+  const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || ''
+  const parts = token.split('.')
+  const role = parts.shift() || ''
+  const subject = parts.slice(0, -2).join('.')
+  if (role !== 'staff' || !subject.startsWith('account:')) return false
+  const rows = await sql`select can_view_guests from staff_users where id::text=${subject.slice(8)} and role='staff' and active=true limit 1`
+  return Boolean(rows[0]?.can_view_guests)
 }
 const passwordHash = (password: string, salt = randomBytes(16).toString('hex')) =>
   `${salt}:${scryptSync(password, salt, 64).toString('hex')}`
@@ -483,7 +493,7 @@ export default async function api(request: Request): Promise<Response> {
       return json({ error: attempts >= 8 ? 'Account locked. Try again in 15 minutes.' : 'Invalid staff credentials', attemptsRemaining: Math.max(0, 8 - attempts) }, attempts >= 8 ? 423 : 401)
     }
     await sql`update staff_users set failed_attempts=0, locked_until=null where id=${account.id}`
-    return json({ token: makeToken('staff', 'account:' + account.id), role: 'staff', name: account.display_name || account.login_id })
+    return json({ token: makeToken('staff', 'account:' + account.id), role: 'staff', name: account.display_name || account.login_id, can_view_guests: Boolean(account.can_view_guests) })
   }
 
   if (url.pathname === '/admin/payments') {
@@ -603,7 +613,7 @@ export default async function api(request: Request): Promise<Response> {
   if (url.pathname === '/admin/staff' && request.method === 'GET') {
     if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
     return json(
-      await sql`select id,login_id,display_name,email,role,active,created_at from staff_users where role='staff' order by created_at desc`,
+      await sql`select id,login_id,display_name,email,role,active,can_view_guests,created_at from staff_users where role='staff' order by created_at desc`,
     )
   }
 
@@ -637,6 +647,15 @@ export default async function api(request: Request): Promise<Response> {
       set active = ${Boolean(input.active)}
       where id=${input.id} and role='staff'
       returning id,login_id,display_name,email,role,active`
+    if (!rows[0]) return json({ error: 'Staff account not found' }, 404)
+    return json(rows[0])
+  }
+
+  if (url.pathname === '/admin/staff/guest-access' && request.method === 'POST') {
+    if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
+    const input = await body(request)
+    if (!input.id) return json({ error: 'Staff id is required' }, 400)
+    const rows = await sql`update staff_users set can_view_guests=${Boolean(input.canViewGuests)} where id=${input.id} and role='staff' returning id,login_id,display_name,email,role,active,can_view_guests`
     if (!rows[0]) return json({ error: 'Staff account not found' }, 404)
     return json(rows[0])
   }
@@ -1109,7 +1128,7 @@ export default async function api(request: Request): Promise<Response> {
   }
 
   if (url.pathname === '/tickets' && request.method === 'GET') {
-    if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
+    if (!(await authorized(request, ['admin', 'staff'])) || (!(await authorized(request, ['admin'])) && !(await staffCanViewGuests(request)))) return json({ error: 'Unauthorized' }, 401)
     return json(
       await sql`
         select t.ticket_number,t.qr_token,t.checked_in,t.checked_in_at,o.customer_name,o.email,o.mobile,o.city,o.custom_fields,o.amount_paise,tt.name as ticket_type
@@ -1124,6 +1143,7 @@ export default async function api(request: Request): Promise<Response> {
   if (url.pathname === '/tickets/validate' && request.method === 'POST') {
     if (!(await authorized(request, ['admin', 'staff']))) return json({ error: 'Unauthorized' }, 401)
     const staffScan = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')?.startsWith('staff.') === true
+    const staffCanSeeGuestDetails = staffScan && await staffCanViewGuests(request)
     const input = await body(request)
     const parsed = parseScannedCode(input.code || input.qrToken || input.ticketNumber || '')
     if (!parsed.ticketNumber && !parsed.qrToken) {
@@ -1141,7 +1161,7 @@ export default async function api(request: Request): Promise<Response> {
 
     if (rows[0].table_slot) rows[0].ticket_type += ' · ' + tableLabel(rows[0].order_id, rows[0].table_slot)
     if (rows[0].checked_in) {
-      return json(staffScan
+      return json(staffScan && !staffCanSeeGuestDetails
         ? { ticket_number: rows[0].ticket_number, ticket_type: rows[0].ticket_type, checked_in: true, already_checked_in: true, checked_in_at: rows[0].checked_in_at }
         : { ...rows[0], already_checked_in: true, checked_in: true })
     }
@@ -1154,7 +1174,7 @@ export default async function api(request: Request): Promise<Response> {
       const [first] = await sql`select checked_in_at from tickets where id=${rows[0].id}`
       return json({ ...rows[0], checked_in_at: first?.checked_in_at, already_checked_in: true, checked_in: true })
     }
-    if (staffScan) {
+    if (staffScan && !staffCanSeeGuestDetails) {
       return json({
         ticket_number: rows[0].ticket_number,
         ticket_type: rows[0].ticket_type,

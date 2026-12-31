@@ -6,12 +6,13 @@ type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<
 
 type Props = {
   role: 'admin' | 'staff'
-  children: (ctx: { token: string; userName: string; logout: () => void }) => ReactNode
+  children: (ctx: { token: string; userName: string; logout: () => void; canViewGuests: boolean }) => ReactNode
 }
 
 export function PortalAuth({ role, children }: Props) {
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null)
-  const [installed, setInstalled] = useState(false)
+  const [installed, setInstalled] = useState(() => window.matchMedia('(display-mode: standalone)').matches)
+  const signInForTest = role === 'admin' && new URLSearchParams(location.search).get('checkout') === 'test'
   const [installHelp, setInstallHelp] = useState(false)
 
   useEffect(() => {
@@ -27,7 +28,6 @@ export function PortalAuth({ role, children }: Props) {
     const onInstalled = () => { setInstalled(true); setInstallPrompt(null) }
     window.addEventListener('beforeinstallprompt', onInstallAvailable)
     window.addEventListener('appinstalled', onInstalled)
-    setInstalled(window.matchMedia('(display-mode: standalone)').matches)
     return () => {
       manifest.remove()
       window.removeEventListener('beforeinstallprompt', onInstallAvailable)
@@ -52,6 +52,7 @@ export function PortalAuth({ role, children }: Props) {
   const [password, setPassword] = useState('')
   const [token, setToken] = useState(() => sessionStorage.getItem(storageKey) || '')
   const [userName, setUserName] = useState(() => sessionStorage.getItem(nameKey) || role.toUpperCase())
+  const [canViewGuests, setCanViewGuests] = useState(() => sessionStorage.getItem(`${storageKey}-guest-access`) === '1')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -63,7 +64,7 @@ export function PortalAuth({ role, children }: Props) {
   }
 
   if (token) {
-    return <>{children({ token, userName, logout })}</>
+    return <>{children({ token, userName, logout, canViewGuests })}</>
   }
 
   const login = async (event: FormEvent) => {
@@ -84,6 +85,12 @@ export function PortalAuth({ role, children }: Props) {
       const display = data.name || loginId.trim()
       sessionStorage.setItem(storageKey, data.token)
       sessionStorage.setItem(nameKey, display)
+      sessionStorage.setItem(`${storageKey}-guest-access`, data.can_view_guests ? '1' : '0')
+      setCanViewGuests(Boolean(data.can_view_guests))
+      if (signInForTest) {
+        window.location.replace('/tickets.html?paymentTest=1')
+        return
+      }
       setUserName(display)
       setToken(data.token)
     } catch {
@@ -130,8 +137,8 @@ export function PortalAuth({ role, children }: Props) {
             </div>
             <p className="inf-portal-sub" style={{ marginBottom: 20 }}>
               {role === 'admin'
-                ? 'Manage ticket sales, guest passes, and gate staff.'
-                : 'Scan QR passes and check guests in at The Mirror Room.'}
+                ? signInForTest ? 'Sign in to open the test checkout. No real payment will be taken.' : 'Manage ticket sales, guest passes, and gate staff.'
+                : 'Scan QR passes and check guests in at the venue.'}
             </p>
 
             <div className="inf-field-grid">

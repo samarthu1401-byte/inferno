@@ -41,9 +41,16 @@ function playBeep(kind: 'ok' | 'warn' | 'err') {
 }
 
 function StaffDesk({ token, userName, logout }: { token: string; userName: string; logout: () => void }) {
+  const [attendees, setAttendees] = useState<Array<{ ticket_number: string; customer_name: string; email: string; mobile: string; ticket_type: string; checked_in: boolean }>>([])
   const [manualCode, setManualCode] = useState('')
   const [scanOutcome, setScanOutcome] = useState<ScanOutcome | null>(null)
   const [validating, setValidating] = useState(false)
+
+  useEffect(() => {
+    void fetch(`${API}/tickets`, { headers: { authorization: `Bearer ${token}` } }).then(async response => {
+      if (response.ok) setAttendees(await response.json())
+    }).catch(() => undefined)
+  }, [token])
 
   // Camera QR Scanner state
   const [cameraActive, setCameraActive] = useState(false)
@@ -307,6 +314,12 @@ function StaffDesk({ token, userName, logout }: { token: string; userName: strin
               </div>
             )}
           </section>
+          {attendees.length > 0 && (
+            <section className="inf-panel">
+              <div className="inf-panel-head"><h2>Guest list</h2><span className="inf-pill inf-pill--ok">Permission enabled</span></div>
+              {attendees.map(guest => <div className="inf-attendee-row" key={guest.ticket_number}><div><strong>{guest.customer_name}</strong><small style={{ display: 'block', color: '#baa98c' }}>{guest.ticket_number} · {guest.ticket_type} · {guest.mobile} · {guest.email}</small></div><span className={`inf-pill ${guest.checked_in ? 'inf-pill--ok' : ''}`}>{guest.checked_in ? 'Checked in' : 'Pending'}</span></div>)}
+            </section>
+          )}
 
         </div>
       </div>
