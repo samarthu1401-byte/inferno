@@ -229,11 +229,10 @@ export function CheckoutModal({ option, checkout, formConfig, event: eventData, 
   }
 
   const checkOrderStatus = async (orderId: string) => {
-    const poll = await fetch(`${API}/orders/status?orderId=${encodeURIComponent(orderId)}`)
-      .then(r => r.json())
+    const poll = await fetch(`${API}/orders/status?orderId=${encodeURIComponent(orderId)}`, { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
       .catch(() => null)
-    if (poll && applyIssuedResult(poll)) return true
-    return false
+    return ['paid', 'test_paid', 'payment_review'].includes(poll?.status) && applyIssuedResult(poll)
   }
 
   const submit = async (event: FormEvent) => {
@@ -307,7 +306,9 @@ export function CheckoutModal({ option, checkout, formConfig, event: eventData, 
             expectedPrice: Math.round(option.price * 100),
           }),
         })
-      const data = await response.json().catch(() => ({ error: 'The payment service returned an invalid response. Please try again.' }))
+      const data = await response.json().catch(() => null)
+      const orderUnavailable = 'Could not start checkout. Please try again in a moment.'
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(orderUnavailable)
       if (Number.isFinite(Number(data.processingFee))) setServerProcessingFee(Number(data.processingFee) / 100)
       if (data.code === 'EMAIL_REQUIRED') {
         void session.refresh()
@@ -324,9 +325,17 @@ export function CheckoutModal({ option, checkout, formConfig, event: eventData, 
         throw new Error('Checkout changed. Review the updated payment option and submit again.')
       }
       if (!response.ok) throw new Error(data.error || 'Could not create order')
+      // A proxy may return an HTML page with HTTP 200. Only open the requested gateway for a valid order.
+      if (typeof data.orderId !== 'string' || !data.orderId.trim() ||
+          data.provider !== gateway?.profile.split(':')[0] ||
+          (data.provider !== 'cashfree' && data.provider !== 'razorpay')) {
+        throw new Error(orderUnavailable)
+      }
       if (data.provider === 'cashfree') {
+        if (typeof data.paymentSessionId !== 'string' || !data.paymentSessionId.trim() ||
+            data.cashfreeEnv !== (testMode ? 'sandbox' : 'production')) throw new Error(orderUnavailable)
         await loadCashfreeScript()
-        if (!window.Cashfree || !data.paymentSessionId) throw new Error('Cashfree checkout is unavailable')
+        if (!window.Cashfree) throw new Error('Cashfree checkout is unavailable')
         setLastOrderId(data.orderId)
         setMessage(cfg.paymentVerifyingLabel || 'Complete payment securely…')
         const outcome: unknown = await window.Cashfree({ mode: data.cashfreeEnv === 'production' ? 'production' : 'sandbox' }).checkout({ paymentSessionId: data.paymentSessionId, redirectTarget: '_modal' })
@@ -337,16 +346,26 @@ export function CheckoutModal({ option, checkout, formConfig, event: eventData, 
           setMessage('Checkout closed. Check your payment status before trying again.')
           return
         }
-        const verifyRes = await fetch(`${API}/orders/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cashfree_order_id: data.orderId }) })
-        if (verifyRes.ok && applyIssuedResult(await verifyRes.json())) return
+        setMessage('Confirming your payment…')
+        const verified = await fetch(`${API}/orders/verify`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ cashfree_order_id: data.orderId }),
+        }).then(r => r.ok ? r.json() : null).catch(() => null)
+        if (verified && applyIssuedResult(verified)) return
+        // A webhook may have confirmed this order even if the verification response was lost.
+        if (await checkOrderStatus(data.orderId)) return
         setStatus('error')
-        setMessage('Payment is not confirmed. Check the status before retrying.')
+        setMessage('We couldn’t confirm payment yet. Tap Check Pass Status before paying again.')
         return
       }
       if (data.provider === 'razorpay' && data.checkoutToken) {
         window.sessionStorage.setItem('inferno-return-order',data.orderId)
         window.location.replace(`https://www.strengtharena.in/checkout?orderId=${encodeURIComponent(data.orderId)}&token=${encodeURIComponent(data.checkoutToken)}`)
         return
+      }
+      if (!data.keyId || !Number.isSafeInteger(data.amount) || data.amount <= 0 || !data.currency) {
+        throw new Error(orderUnavailable)
       }
       await loadRazorpayScript()
       if (!window.Razorpay) throw new Error('Razorpay checkout script is unavailable')
@@ -411,7 +430,8 @@ export function CheckoutModal({ option, checkout, formConfig, event: eventData, 
       new window.Razorpay(rpOptions).open()
     } catch (error) {
       setStatus('error')
-      setMessage(error instanceof Error ? error.message : cfg.checkoutUnavailableLabel || 'Checkout unavailable')
+      setMessage(error instanceof Error && !(error instanceof SyntaxError)
+        ? error.message : cfg.checkoutUnavailableLabel || 'Checkout unavailable. Please try again.')
     }
   }
 
