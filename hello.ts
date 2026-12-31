@@ -1109,7 +1109,7 @@ export default async function api(request: Request): Promise<Response> {
   }
 
   if (url.pathname === '/tickets' && request.method === 'GET') {
-    if (!(await authorized(request, ['admin', 'staff']))) return json({ error: 'Unauthorized' }, 401)
+    if (!(await authorized(request, ['admin']))) return json({ error: 'Unauthorized' }, 401)
     return json(
       await sql`
         select t.ticket_number,t.qr_token,t.checked_in,t.checked_in_at,o.customer_name,o.email,o.mobile,o.city,o.custom_fields,o.amount_paise,tt.name as ticket_type
@@ -1123,6 +1123,7 @@ export default async function api(request: Request): Promise<Response> {
 
   if (url.pathname === '/tickets/validate' && request.method === 'POST') {
     if (!(await authorized(request, ['admin', 'staff']))) return json({ error: 'Unauthorized' }, 401)
+    const staffScan = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')?.startsWith('staff.') === true
     const input = await body(request)
     const parsed = parseScannedCode(input.code || input.qrToken || input.ticketNumber || '')
     if (!parsed.ticketNumber && !parsed.qrToken) {
@@ -1140,7 +1141,9 @@ export default async function api(request: Request): Promise<Response> {
 
     if (rows[0].table_slot) rows[0].ticket_type += ' · ' + tableLabel(rows[0].order_id, rows[0].table_slot)
     if (rows[0].checked_in) {
-      return json({ ...rows[0], already_checked_in: true, checked_in: true })
+      return json(staffScan
+        ? { ticket_number: rows[0].ticket_number, ticket_type: rows[0].ticket_type, checked_in: true, already_checked_in: true, checked_in_at: rows[0].checked_in_at }
+        : { ...rows[0], already_checked_in: true, checked_in: true })
     }
     const [updated] = await sql`
       update tickets
@@ -1150,6 +1153,15 @@ export default async function api(request: Request): Promise<Response> {
     if (!updated) {
       const [first] = await sql`select checked_in_at from tickets where id=${rows[0].id}`
       return json({ ...rows[0], checked_in_at: first?.checked_in_at, already_checked_in: true, checked_in: true })
+    }
+    if (staffScan) {
+      return json({
+        ticket_number: rows[0].ticket_number,
+        ticket_type: rows[0].ticket_type,
+        checked_in: true,
+        already_checked_in: false,
+        checked_in_at: updated?.checked_in_at || new Date().toISOString(),
+      })
     }
     return json({
       ...rows[0],

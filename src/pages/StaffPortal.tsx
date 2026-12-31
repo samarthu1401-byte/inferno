@@ -1,21 +1,9 @@
 import jsQR from 'jsqr'
-import { Camera, CameraOff, CheckCircle2, AlertTriangle, XCircle, Search, RefreshCw } from 'lucide-react'
+import { Camera, CameraOff, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { PortalAuth } from '../components/PortalAuth'
 import { API } from '../lib/api'
-
-type Attendee = {
-  ticket_number: string
-  qr_token?: string
-  checked_in: boolean
-  checked_in_at?: string | null
-  customer_name: string
-  email?: string
-  mobile?: string
-  city?: string
-  ticket_type: string
-}
 
 type ScanOutcome = {
   kind: 'ok' | 'warn' | 'err'
@@ -53,11 +41,7 @@ function playBeep(kind: 'ok' | 'warn' | 'err') {
 }
 
 function StaffDesk({ token, userName, logout }: { token: string; userName: string; logout: () => void }) {
-  const [attendees, setAttendees] = useState<Attendee[]>([])
-  const [loadingList, setLoadingList] = useState(true)
   const [manualCode, setManualCode] = useState('')
-  const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState<'all' | 'pending' | 'checked'>('all')
   const [scanOutcome, setScanOutcome] = useState<ScanOutcome | null>(null)
   const [validating, setValidating] = useState(false)
 
@@ -70,27 +54,6 @@ function StaffDesk({ token, userName, logout }: { token: string; userName: strin
   const rafRef = useRef<number>(0)
   const lastScannedRef = useRef<{ code: string; at: number }>({ code: '', at: 0 })
   const busyRef = useRef(false)
-
-  const loadAttendees = useCallback(async () => {
-    try {
-      const response = await fetch(`${API}/tickets`, {
-        headers: { authorization: `Bearer ${token}` },
-      })
-      if (response.status === 401) {
-        logout()
-        return
-      }
-      if (response.ok) {
-        setAttendees(await response.json())
-      }
-    } finally {
-      setLoadingList(false)
-    }
-  }, [token, logout])
-
-  useEffect(() => {
-    void loadAttendees()
-  }, [loadAttendees])
 
   const validateCode = useCallback(
     async (rawCode: string) => {
@@ -129,7 +92,7 @@ function StaffDesk({ token, userName, logout }: { token: string; userName: strin
           setScanOutcome({
             kind: 'warn',
             title: 'Already Checked In',
-            detail: `${data.customer_name} · ${data.ticket_type}`,
+            detail: `${data.ticket_type || 'Ticket'} · This pass was already used`,
             meta: `${data.ticket_number} · Previously scanned at ${when}`,
           })
         } else {
@@ -137,11 +100,10 @@ function StaffDesk({ token, userName, logout }: { token: string; userName: strin
           setScanOutcome({
             kind: 'ok',
             title: 'Check-In Approved',
-            detail: `${data.customer_name} · ${data.ticket_type}`,
+            detail: `${data.ticket_type || 'Ticket'} · Entry approved`,
             meta: `${data.ticket_number}${data.city ? ` · ${data.city}` : ''}`,
           })
           setManualCode('')
-          loadAttendees()
         }
       } catch {
         playBeep('err')
@@ -155,7 +117,7 @@ function StaffDesk({ token, userName, logout }: { token: string; userName: strin
         busyRef.current = false
       }
     },
-    [token, loadAttendees],
+    [token],
   )
 
   const stopCamera = useCallback(() => {
@@ -238,23 +200,6 @@ function StaffDesk({ token, userName, logout }: { token: string; userName: strin
     validateCode(manualCode)
   }
 
-  const totalPaid = attendees.length
-  const checkedInCount = attendees.filter(a => a.checked_in).length
-  const pendingCount = totalPaid - checkedInCount
-
-  const visibleAttendees = attendees.filter(a => {
-    if (filter === 'pending' && a.checked_in) return false
-    if (filter === 'checked' && !a.checked_in) return false
-    if (!search.trim()) return true
-    const q = search.toLowerCase()
-    return (
-      a.customer_name.toLowerCase().includes(q) ||
-      a.ticket_number.toLowerCase().includes(q) ||
-      (a.mobile || '').toLowerCase().includes(q) ||
-      (a.email || '').toLowerCase().includes(q)
-    )
-  })
-
   return (
     <div className="inf-portal-page">
       <div className="inf-portal-wrap">
@@ -267,9 +212,6 @@ function StaffDesk({ token, userName, logout }: { token: string; userName: strin
             </div>
           </a>
           <div className="inf-portal-actions">
-            <button type="button" className="inf-btn-outline" onClick={loadAttendees}>
-              <RefreshCw size={14} /> Refresh
-            </button>
             <button type="button" className="inf-btn-outline" onClick={logout}>
               Sign out
             </button>
@@ -277,32 +219,14 @@ function StaffDesk({ token, userName, logout }: { token: string; userName: strin
         </header>
 
         <div className="inf-portal-hero">
-          <p className="inf-eyebrow">THE MIRROR ROOM · ENTRY DESK</p>
+          <p className="inf-eyebrow">NEW YEAR INFERNO · ENTRY DESK</p>
           <h1>
             Ticket <em>check-in.</em>
           </h1>
           <p className="inf-portal-sub">Scan guest QR passes with your camera or verify ticket numbers manually.</p>
         </div>
 
-        <div className="inf-kpi-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
-          <div className="inf-kpi">
-            <p className="inf-eyebrow">PAID PASSES</p>
-            <strong>{totalPaid}</strong>
-            <small>Confirmed guests</small>
-          </div>
-          <div className="inf-kpi">
-            <p className="inf-eyebrow">CHECKED IN</p>
-            <strong style={{ color: '#86efac' }}>{checkedInCount}</strong>
-            <small>{totalPaid ? `${Math.round((checkedInCount / totalPaid) * 100)}% arrived` : '0% arrived'}</small>
-          </div>
-          <div className="inf-kpi">
-            <p className="inf-eyebrow">REMAINING</p>
-            <strong>{pendingCount}</strong>
-            <small>Awaiting gate entry</small>
-          </div>
-        </div>
-
-        <div className="inf-staff-grid">
+        <div className="inf-staff-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
           <section className="inf-panel">
             <div className="inf-panel-head">
               <h2>QR Code Scanner</h2>
@@ -384,83 +308,6 @@ function StaffDesk({ token, userName, logout }: { token: string; userName: strin
             )}
           </section>
 
-          <section className="inf-panel">
-            <div className="inf-panel-head">
-              <h2>Paid Guest List ({visibleAttendees.length})</h2>
-              <div className="inf-tabs">
-                <button
-                  type="button"
-                  className={`inf-tab${filter === 'all' ? ' is-active' : ''}`}
-                  onClick={() => setFilter('all')}
-                >
-                  All
-                </button>
-                <button
-                  type="button"
-                  className={`inf-tab${filter === 'pending' ? ' is-active' : ''}`}
-                  onClick={() => setFilter('pending')}
-                >
-                  Pending ({pendingCount})
-                </button>
-                <button
-                  type="button"
-                  className={`inf-tab${filter === 'checked' ? ' is-active' : ''}`}
-                  onClick={() => setFilter('checked')}
-                >
-                  Checked in ({checkedInCount})
-                </button>
-              </div>
-            </div>
-
-            <div style={{ position: 'relative', marginBottom: 14 }}>
-              <Search
-                size={16}
-                style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', color: '#baa98c' }}
-              />
-              <input
-                className="inf-input"
-                style={{ paddingLeft: 38 }}
-                placeholder="Search guest name, ticket #, mobile…"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-              />
-            </div>
-
-            {loadingList ? (
-              <p style={{ color: '#baa98c' }}>Loading attendee list…</p>
-            ) : visibleAttendees.length === 0 ? (
-              <p style={{ color: '#baa98c' }}>No matching passes found.</p>
-            ) : (
-              <div>
-                {visibleAttendees.map(user => (
-                  <div className="inf-attendee-row" key={user.ticket_number}>
-                    <div>
-                      <strong style={{ display: 'block', fontSize: 15 }}>{user.customer_name}</strong>
-                      <small style={{ color: '#baa98c', display: 'block', marginTop: 3 }}>
-                        {user.ticket_number} · {user.ticket_type}
-                        {user.city ? ` · ${user.city}` : ''}
-                        {user.mobile ? ` · ${user.mobile}` : ''}
-                      </small>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      {user.checked_in ? (
-                        <span className="inf-pill inf-pill--ok">Checked in</span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="inf-btn-outline"
-                          style={{ padding: '7px 12px', fontSize: 11.5 }}
-                          onClick={() => validateCode(user.ticket_number)}
-                        >
-                          Check in
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
         </div>
       </div>
     </div>
